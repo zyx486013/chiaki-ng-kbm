@@ -68,6 +68,9 @@ static void ButtonFromName(const QString &name, uint32_t *bit, int *analog)
 #define MOUSE_LOOK_UPDATE_INTERVAL_MS 4
 // Mouse counts per millisecond that give a full stick deflection at sensitivity 1.0
 #define MOUSE_LOOK_FULL_SPEED 4.0
+// Blend between the smoothing settings across this range of mouse counts per millisecond.
+static constexpr double mouse_look_slow_speed = 0.4;
+static constexpr double mouse_look_fast_speed = 1.6;
 
 #define SETSU_UPDATE_INTERVAL_MS 4
 #define STEAMDECK_UPDATE_INTERVAL_MS 4
@@ -573,7 +576,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		mouse_look_deadzone = std::clamp(ml.value("settings/mouselook_deadzone", 0.20).toDouble(), 0.0, 0.9);
 		mouse_look_stick_floor = std::clamp(ml.value("settings/mouselook_stick_floor", 0.0).toDouble(), 0.0, 0.5);
 		mouse_look_curve = std::clamp(ml.value("settings/mouselook_curve", 0.8).toDouble(), 0.2, 3.0);
-		mouse_look_smoothing = std::clamp(ml.value("settings/mouselook_smoothing", 0.4).toDouble(), 0.0, 0.95);
+		const double legacy_smoothing = ml.value("settings/mouselook_smoothing", 0.4).toDouble();
+		mouse_look_smoothing_slow = std::clamp(ml.value("settings/mouselook_smoothing_slow", legacy_smoothing).toDouble(), 0.0, 0.95);
+		mouse_look_smoothing_fast = std::clamp(ml.value("settings/mouselook_smoothing_fast", legacy_smoothing).toDouble(), 0.0, 0.95);
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
 		drive_toggle_key = KeyFromName(ml.value("keymap/drive_mode_toggle", QStringLiteral("V")).toString());
 		focus_key = KeyFromName(ml.value("keymap/focus_mode", QStringLiteral("CapsLock")).toString());
@@ -1163,12 +1168,20 @@ void StreamSession::MouseLookTick()
 	double dt = (double)mouse_look_clock.restart();
 	dt = std::clamp(dt, 1.0, 50.0);
 
-	// Mouse speed in counts per millisecond, lightly smoothed so single packets don't jitter
-	double vx = mouse_look_acc_x / dt;
-	double vy = mouse_look_acc_y / dt;
+	const double vx = mouse_look_acc_x / dt;
+	const double vy = mouse_look_acc_y / dt;
+	// A short timer tick should not make a single mouse count select the fast setting.
+	const double sample_speed = std::hypot(mouse_look_acc_x, mouse_look_acc_y)
+		/ std::max(dt, static_cast<double>(MOUSE_LOOK_UPDATE_INTERVAL_MS));
 	mouse_look_acc_x = mouse_look_acc_y = 0;
-	mouse_look_smooth_x = mouse_look_smooth_x * mouse_look_smoothing + vx * (1.0 - mouse_look_smoothing);
-	mouse_look_smooth_y = mouse_look_smooth_y * mouse_look_smoothing + vy * (1.0 - mouse_look_smoothing);
+
+	// Include the previous filtered speed so the fast setting also applies at the end of a flick.
+	const double smoothing_speed = std::max(sample_speed, std::hypot(mouse_look_smooth_x, mouse_look_smooth_y));
+	const double blend = std::clamp((smoothing_speed - mouse_look_slow_speed) / (mouse_look_fast_speed - mouse_look_slow_speed), 0.0, 1.0);
+	const double weight = blend * blend * (3.0 - 2.0 * blend);
+	const double smoothing = mouse_look_smoothing_slow + (mouse_look_smoothing_fast - mouse_look_smoothing_slow) * weight;
+	mouse_look_smooth_x = mouse_look_smooth_x * smoothing + vx * (1.0 - smoothing);
+	mouse_look_smooth_y = mouse_look_smooth_y * smoothing + vy * (1.0 - smoothing);
 
 	int16_t out_x = 0, out_y = 0;
 	const double speed = std::hypot(mouse_look_smooth_x, mouse_look_smooth_y);
