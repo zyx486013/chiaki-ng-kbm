@@ -183,7 +183,7 @@ namespace ChiakiMouseLauncher
 		ActionRow capturing;
 		ControllerView pad;
 		TrackBar sensitivity, deadzone, bitrate;
-		TrackBar stickFloor, responseCurve, smoothing;
+		TrackBar stickFloor, responseCurve, slowSmoothing, fastSmoothing;
 		Label sensValue, deadValue, bitValue, status;
 		CheckBox invertY, mouseOnAtStart;
 		Button fps30, fps60;
@@ -477,7 +477,8 @@ namespace ChiakiMouseLauncher
 
 			stickFloor = AddMouseTuningSlider(opts, "stick_floor", 0, 50, 0);
 			responseCurve = AddMouseTuningSlider(opts, "response_curve", 20, 300, 80);
-			smoothing = AddMouseTuningSlider(opts, "mouse_smoothing", 0, 95, 40);
+			slowSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_slow", 0, 95, 40);
+			fastSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_fast", 0, 95, 40);
 
 			invertY = Check(Strings.T("invert_y"));
 			opts.Controls.Add(invertY);
@@ -760,7 +761,9 @@ namespace ChiakiMouseLauncher
 				deadzone.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_deadzone"), 0.2) * 100), deadzone);
 				stickFloor.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_stick_floor"), 0.0) * 100), stickFloor);
 				responseCurve.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_curve"), 0.8) * 100), responseCurve);
-				smoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing"), 0.4) * 100), smoothing);
+				double legacySmoothing = ToDouble(Get(s, "mouselook_smoothing"), 0.4);
+				slowSmoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing_slow"), legacySmoothing) * 100), slowSmoothing);
+				fastSmoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing_fast"), legacySmoothing) * 100), fastSmoothing);
 				invertY.Checked = ToBool(Get(s, "mouselook_invert_y"), false);
 				mouseOnAtStart.Checked = ToBool(Get(s, "mouselook_enabled"), true);
 				vehAuto.Checked = false;
@@ -799,7 +802,8 @@ namespace ChiakiMouseLauncher
 			sensitivity.Value = 20; deadzone.Value = 20; invertY.Checked = false; mouseOnAtStart.Checked = true;
 			stickFloor.Value = 0;
 			responseCurve.Value = 80;
-			smoothing.Value = 40;
+			slowSmoothing.Value = 40;
+			fastSmoothing.Value = 40;
 			SetFps(60); bitrate.Value = 10;
 			vehAuto.Checked = false; vehBeep.Checked = false;
 			vehExitE.Checked = true; vehExitAim.Checked = false; vehDetect.Checked = true;
@@ -827,7 +831,8 @@ namespace ChiakiMouseLauncher
 					s.SetValue("mouselook_deadzone", (deadzone.Value / 100.0).ToString(inv), RegistryValueKind.String);
 				s.SetValue("mouselook_stick_floor", (stickFloor.Value / 100.0).ToString(inv), RegistryValueKind.String);
 				s.SetValue("mouselook_curve", (responseCurve.Value / 100.0).ToString(inv), RegistryValueKind.String);
-				s.SetValue("mouselook_smoothing", (smoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
+					s.SetValue("mouselook_smoothing_slow", (slowSmoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
+					s.SetValue("mouselook_smoothing_fast", (fastSmoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
 					s.SetValue("mouselook_invert_y", invertY.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("mouselook_enabled", mouseOnAtStart.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("vehicle_auto", vehAuto.Checked ? "true" : "false", RegistryValueKind.String);
