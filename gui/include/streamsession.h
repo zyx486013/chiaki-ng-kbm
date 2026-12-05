@@ -159,6 +159,13 @@ class StreamSession : public QObject
 	Q_PROPERTY(bool muted READ GetMuted WRITE SetMuted NOTIFY MutedChanged)
 	Q_PROPERTY(bool cantDisplay READ GetCantDisplay NOTIFY CantDisplayChanged)
 	Q_PROPERTY(int framesLost READ GetFramesLost NOTIFY FramesLostChanged)
+	Q_PROPERTY(double mouseSensitivity READ GetMouseSensitivity WRITE SetMouseSensitivity NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseDeadzone READ GetMouseDeadzone WRITE SetMouseDeadzone NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseStickFloor READ GetMouseStickFloor WRITE SetMouseStickFloor NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseResponseCurve READ GetMouseResponseCurve WRITE SetMouseResponseCurve NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseSmoothingSlow READ GetMouseSmoothingSlow WRITE SetMouseSmoothingSlow NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseSmoothingFast READ GetMouseSmoothingFast WRITE SetMouseSmoothingFast NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
 
 	private:
 		SessionLog log;
@@ -249,12 +256,14 @@ class StreamSession : public QObject
 		double mouse_look_curve;
 		double mouse_look_smoothing_slow;
 		double mouse_look_smoothing_fast;
+		double mouse_look_smoothing_weight = 0.0;
 		bool mouse_look_invert_y;
 		int mouse_look_acc_x, mouse_look_acc_y;
 		double mouse_look_smooth_x, mouse_look_smooth_y;
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;
 		void MouseLookTick();
+		void SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key);
 
 		// Vehicle mode: while on, the keys for left stick up/down also press R2/L2 (gas/brake)
 		bool drive_mode;
@@ -416,6 +425,20 @@ class StreamSession : public QObject
 		void HandleMousePressEvent(QMouseEvent *event);
 		void HandleMouseMoveEvent(QMouseEvent *event, qreal width, qreal height);
 		bool MouseLookActive() const { return mouse_look_active; }
+		double GetMouseSensitivity() const { return mouse_look_sensitivity; }
+		double GetMouseDeadzone() const { return mouse_look_deadzone; }
+		double GetMouseStickFloor() const { return mouse_look_stick_floor; }
+		double GetMouseResponseCurve() const { return mouse_look_curve; }
+		double GetMouseSmoothingSlow() const { return mouse_look_smoothing_slow; }
+		double GetMouseSmoothingFast() const { return mouse_look_smoothing_fast; }
+		bool GetMouseInvertY() const { return mouse_look_invert_y; }
+		void SetMouseSensitivity(double value);
+		void SetMouseDeadzone(double value);
+		void SetMouseStickFloor(double value);
+		void SetMouseResponseCurve(double value);
+		void SetMouseSmoothingSlow(double value);
+		void SetMouseSmoothingFast(double value);
+		void SetMouseInvertY(bool value);
 		void SetMouseLookActive(bool active);
 		void HandleRawMouse(int dx, int dy, uint16_t button_flags);
 		void ResetMouseLook();
@@ -444,6 +467,7 @@ class StreamSession : public QObject
 		void MeasuredBitrateChanged();
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
+		void MouseLookSettingsChanged();
 		void MutedChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();

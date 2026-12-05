@@ -15,6 +15,7 @@ Window {
     signal closeRequested()
     signal displaySettingsRequested()
     signal placeboSettingsRequested()
+    signal mouseSettingsRequested()
     signal mainViewRequested()
     signal closeAnimationFinished()
 
@@ -107,6 +108,7 @@ Window {
                         streamMenuWindow.mainViewRequested();
                 }
                 KeyNavigation.right: volumeSlider
+                KeyNavigation.up: mouseSettingsButton.visible ? mouseSettingsButton : null
                 Keys.onReturnPressed: clicked()
                 Keys.onEscapePressed: streamMenuWindow.closeRequested()
             }
@@ -339,6 +341,20 @@ Window {
                 Keys.onReturnPressed: clicked()
                 Keys.onEscapePressed: streamMenuWindow.closeRequested()
             }
+        }
+
+        ToolButton {
+            id: mouseSettingsButton
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.topMargin: 24
+            anchors.leftMargin: 30
+            visible: Qt.platform.os === "windows" && !!Chiaki.session
+            text: qsTr("Mouse settings")
+            KeyNavigation.down: closeButton
+            Keys.onReturnPressed: clicked()
+            Keys.onEscapePressed: streamMenuWindow.closeRequested()
+            onClicked: streamMenuWindow.mouseSettingsRequested()
         }
 
         Label {

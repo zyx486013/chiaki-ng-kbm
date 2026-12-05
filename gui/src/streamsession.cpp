@@ -71,6 +71,9 @@ static void ButtonFromName(const QString &name, uint32_t *bit, int *analog)
 // Blend between the smoothing settings across this range of mouse counts per millisecond.
 static constexpr double mouse_look_slow_speed = 0.4;
 static constexpr double mouse_look_fast_speed = 1.6;
+static constexpr double mouse_look_smoothing_transition_ms = 12.0;
+static constexpr double mouse_look_slow_smoothing_max = 0.99;
+static constexpr double mouse_look_fast_smoothing_max = 0.95;
 
 #define SETSU_UPDATE_INTERVAL_MS 4
 #define STEAMDECK_UPDATE_INTERVAL_MS 4
@@ -577,8 +580,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		mouse_look_stick_floor = std::clamp(ml.value("settings/mouselook_stick_floor", 0.0).toDouble(), 0.0, 0.5);
 		mouse_look_curve = std::clamp(ml.value("settings/mouselook_curve", 0.8).toDouble(), 0.2, 3.0);
 		const double legacy_smoothing = ml.value("settings/mouselook_smoothing", 0.4).toDouble();
-		mouse_look_smoothing_slow = std::clamp(ml.value("settings/mouselook_smoothing_slow", legacy_smoothing).toDouble(), 0.0, 0.95);
-		mouse_look_smoothing_fast = std::clamp(ml.value("settings/mouselook_smoothing_fast", legacy_smoothing).toDouble(), 0.0, 0.95);
+		mouse_look_smoothing_slow = std::clamp(ml.value("settings/mouselook_smoothing_slow", legacy_smoothing).toDouble(), 0.0, mouse_look_slow_smoothing_max);
+		mouse_look_smoothing_fast = std::clamp(ml.value("settings/mouselook_smoothing_fast", legacy_smoothing).toDouble(), 0.0, mouse_look_fast_smoothing_max);
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
 		drive_toggle_key = KeyFromName(ml.value("keymap/drive_mode_toggle", QStringLiteral("V")).toString());
 		focus_key = KeyFromName(ml.value("keymap/focus_mode", QStringLiteral("CapsLock")).toString());
@@ -1021,11 +1024,65 @@ void StreamSession::ResetMouseLook()
 {
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
+	mouse_look_smoothing_weight = 0.0;
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	chiaki_controller_state_set_idle(&mouse_state);
 	if(was_busy)
 		SendFeedbackState();
+}
+
+void StreamSession::SetMouseSensitivity(double value)
+{
+	SetMouseLookParameter(mouse_look_sensitivity, std::round(value * 2.0) / 2.0, 0.5, 20.0, QStringLiteral("settings/mouselook_sensitivity"));
+}
+
+void StreamSession::SetMouseDeadzone(double value)
+{
+	SetMouseLookParameter(mouse_look_deadzone, value, 0.0, 0.5, QStringLiteral("settings/mouselook_deadzone"));
+}
+
+void StreamSession::SetMouseStickFloor(double value)
+{
+	SetMouseLookParameter(mouse_look_stick_floor, value, 0.0, 0.5, QStringLiteral("settings/mouselook_stick_floor"));
+}
+
+void StreamSession::SetMouseResponseCurve(double value)
+{
+	SetMouseLookParameter(mouse_look_curve, value, 0.2, 3.0, QStringLiteral("settings/mouselook_curve"));
+}
+
+void StreamSession::SetMouseSmoothingSlow(double value)
+{
+	SetMouseLookParameter(mouse_look_smoothing_slow, value, 0.0, mouse_look_slow_smoothing_max, QStringLiteral("settings/mouselook_smoothing_slow"));
+}
+
+void StreamSession::SetMouseSmoothingFast(double value)
+{
+	SetMouseLookParameter(mouse_look_smoothing_fast, value, 0.0, mouse_look_fast_smoothing_max, QStringLiteral("settings/mouselook_smoothing_fast"));
+}
+
+void StreamSession::SetMouseInvertY(bool value)
+{
+	if(mouse_look_invert_y == value)
+		return;
+	mouse_look_invert_y = value;
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(QStringLiteral("settings/mouselook_invert_y"), value ? QStringLiteral("true") : QStringLiteral("false"));
+	emit MouseLookSettingsChanged();
+}
+
+void StreamSession::SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key)
+{
+	if(!std::isfinite(value))
+		return;
+	value = std::round(std::clamp(value, minimum, maximum) * 100.0) / 100.0;
+	if(value == setting)
+		return;
+	setting = value;
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(key, QString::number(value, 'f', 2));
+	emit MouseLookSettingsChanged();
 }
 
 void StreamSession::HandleRawMouse(int dx, int dy, uint16_t button_flags)
@@ -1178,8 +1235,12 @@ void StreamSession::MouseLookTick()
 	// Include the previous filtered speed so the fast setting also applies at the end of a flick.
 	const double smoothing_speed = std::max(sample_speed, std::hypot(mouse_look_smooth_x, mouse_look_smooth_y));
 	const double blend = std::clamp((smoothing_speed - mouse_look_slow_speed) / (mouse_look_fast_speed - mouse_look_slow_speed), 0.0, 1.0);
-	const double weight = blend * blend * (3.0 - 2.0 * blend);
-	const double smoothing = mouse_look_smoothing_slow + (mouse_look_smoothing_fast - mouse_look_smoothing_slow) * weight;
+	const double target_weight = blend * blend * (3.0 - 2.0 * blend);
+	// Ease changes over several input ticks so a raw-input burst cannot switch the filter in one tick.
+	const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);
+	mouse_look_smoothing_weight += (target_weight - mouse_look_smoothing_weight) * transition;
+	const double smoothing = mouse_look_smoothing_slow
+		+ (mouse_look_smoothing_fast - mouse_look_smoothing_slow) * mouse_look_smoothing_weight;
 	mouse_look_smooth_x = mouse_look_smooth_x * smoothing + vx * (1.0 - smoothing);
 	mouse_look_smooth_y = mouse_look_smooth_y * smoothing + vy * (1.0 - smoothing);
 
