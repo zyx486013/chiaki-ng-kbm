@@ -70,11 +70,48 @@ Item {
         Chiaki.window.setOverlayInteractionActive(
             menuController.open ||
             menuController.closing ||
+            mouseSettingsWindow.visible ||
             sessionStopDialogActive ||
             separateSessionStopWindow.visible ||
             sessionPinDialogActive ||
             separateSessionPinWindow.visible
         );
+    }
+
+    function openMouseSettings() {
+        if (!Chiaki.session)
+            return;
+        menuController.close();
+        mouseSettingsWindow.show();
+    }
+
+    component MouseLookSlider: RowLayout {
+        property alias label: settingLabel.text
+        property alias value: slider.value
+        property alias from: slider.from
+        property alias to: slider.to
+        property alias stepSize: slider.stepSize
+        property alias focusItem: slider
+        property int decimals: 2
+        signal edited(real value)
+        id: setting
+
+        Label {
+            id: settingLabel
+            Layout.preferredWidth: 160
+        }
+        C.Slider {
+            id: slider
+            Layout.fillWidth: true
+            stepSize: 0.01
+            snapMode: Slider.SnapAlways
+            onMoved: setting.edited(value)
+        }
+        Label {
+            Layout.preferredWidth: 36
+            horizontalAlignment: Text.AlignRight
+            text: slider.value.toFixed(setting.decimals)
+        }
     }
 
     StackView.onActivating: {
@@ -494,6 +531,7 @@ Item {
                             root.showMainView();
                     }
                     KeyNavigation.right: volumeSlider
+                    KeyNavigation.up: mouseSettingsButton.visible ? mouseSettingsButton : null
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: menuController.close()
                 }
@@ -751,6 +789,20 @@ Item {
             }
             }
 
+            ToolButton {
+                id: mouseSettingsButton
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.topMargin: 24
+                anchors.leftMargin: 30
+                visible: Qt.platform.os === "windows" && !!Chiaki.session
+                text: qsTr("Mouse settings")
+                KeyNavigation.down: closeButton
+                Keys.onReturnPressed: clicked()
+                Keys.onEscapePressed: menuController.close()
+                onClicked: view.openMouseSettings()
+            }
+
             Label {
                 anchors {
                     right: consoleNameLabel.right
@@ -901,11 +953,138 @@ Item {
             root.openPlaceboSettings();
         }
         onMainViewRequested: root.showMainView()
+        onMouseSettingsRequested: view.openMouseSettings()
         onCloseAnimationFinished: {
-            if (view.hostWindow)
+            if (view.hostWindow && !mouseSettingsWindow.visible)
                 view.hostWindow.requestActivate();
             menuController.closing = false;
             view.updateOverlayInteractionActive();
+        }
+    }
+
+    Window {
+        id: mouseSettingsWindow
+        transientParent: Chiaki.window
+        flags: Qt.Dialog
+        modality: Qt.WindowModal
+        title: qsTr("Mouse settings")
+        width: 460
+        height: mouseControls.implicitHeight + 40
+        minimumWidth: 380
+        minimumHeight: mouseControls.implicitHeight + 40
+        x: transientParent ? Math.round(transientParent.x + (transientParent.width - width) / 2) : 0
+        y: transientParent ? Math.round(transientParent.y + (transientParent.height - height) / 2) : 0
+        color: Material.background
+
+        onVisibleChanged: {
+            if (visible) {
+                requestActivate();
+                view.grabInput(sensitivitySlider.focusItem);
+            } else {
+                view.releaseInput();
+                if (transientParent)
+                    transientParent.requestActivate();
+            }
+            view.updateOverlayInteractionActive();
+        }
+
+        Shortcut {
+            sequences: [StandardKey.Cancel, "Ctrl+O"]
+            enabled: mouseSettingsWindow.visible
+            onActivated: mouseSettingsWindow.close()
+        }
+
+        ColumnLayout {
+            id: mouseControls
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 8
+
+            MouseLookSlider {
+                id: sensitivitySlider
+                Layout.fillWidth: true
+                label: qsTr("Sensitivity")
+                from: 0.5
+                to: 20
+                stepSize: 0.5
+                decimals: 1
+                value: Chiaki.session ? Chiaki.session.mouseSensitivity : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseSensitivity = value;
+                }
+            }
+
+            MouseLookSlider {
+                Layout.fillWidth: true
+                label: qsTr("Deadzone offset")
+                to: 0.50
+                value: Chiaki.session ? Chiaki.session.mouseDeadzone : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseDeadzone = value;
+                }
+            }
+
+            MouseLookSlider {
+                Layout.fillWidth: true
+                label: qsTr("Stick floor")
+                to: 0.50
+                value: Chiaki.session ? Chiaki.session.mouseStickFloor : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseStickFloor = value;
+                }
+            }
+
+            MouseLookSlider {
+                Layout.fillWidth: true
+                label: qsTr("Response curve")
+                from: 0.20
+                to: 3.00
+                value: Chiaki.session ? Chiaki.session.mouseResponseCurve : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseResponseCurve = value;
+                }
+            }
+
+            MouseLookSlider {
+                Layout.fillWidth: true
+                label: qsTr("Low-speed smoothing")
+                to: 0.99
+                value: Chiaki.session ? Chiaki.session.mouseSmoothingSlow : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseSmoothingSlow = value;
+                }
+            }
+
+            MouseLookSlider {
+                Layout.fillWidth: true
+                label: qsTr("High-speed smoothing")
+                to: 0.95
+                value: Chiaki.session ? Chiaki.session.mouseSmoothingFast : from
+                onEdited: value => {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseSmoothingFast = value;
+                }
+            }
+
+            CheckBox {
+                text: qsTr("Invert Y axis")
+                checked: !!Chiaki.session && Chiaki.session.mouseInvertY
+                onToggled: {
+                    if (Chiaki.session)
+                        Chiaki.session.mouseInvertY = checked;
+                }
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("Done")
+                onClicked: mouseSettingsWindow.close()
+            }
         }
     }
 
@@ -1223,6 +1402,7 @@ Item {
 
         function onSessionChanged() {
             if (!Chiaki.session) {
+                mouseSettingsWindow.close();
                 if (errorTitleLabel.text)
                     closeTimer.start();
                 else
@@ -1247,6 +1427,7 @@ Item {
             if (sessionPinDialog.opened || separateSessionPinWindow.visible)
                 return;
             menuController.close();
+            mouseSettingsWindow.close();
             if (useSeparateMenuWindow)
                 separateSessionPinWindow.visible = true;
             else
@@ -1258,6 +1439,7 @@ Item {
             if (sessionStopDialog.opened || separateSessionStopWindow.visible)
                 return;
             menuController.close();
+            mouseSettingsWindow.close();
             if (useSeparateMenuWindow)
                 separateSessionStopWindow.visible = true;
             else
@@ -1280,7 +1462,7 @@ Item {
         }
 
         function onMenuRequested() {
-            if (sessionPinDialog.opened || sessionStopDialog.opened || separateSessionPinWindow.visible || separateSessionStopWindow.visible)
+            if (mouseSettingsWindow.visible || sessionPinDialog.opened || sessionStopDialog.opened || separateSessionPinWindow.visible || separateSessionStopWindow.visible)
                 return;
             menuController.toggle();
             Chiaki.window.requestOverlayUpdate();

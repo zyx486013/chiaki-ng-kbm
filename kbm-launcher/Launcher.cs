@@ -477,7 +477,7 @@ namespace ChiakiMouseLauncher
 
 			stickFloor = AddMouseTuningSlider(opts, "stick_floor", 0, 50, 0);
 			responseCurve = AddMouseTuningSlider(opts, "response_curve", 20, 300, 80);
-			slowSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_slow", 0, 95, 40);
+			slowSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_slow", 0, 99, 40);
 			fastSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_fast", 0, 95, 40);
 
 			invertY = Check(Strings.T("invert_y"));
