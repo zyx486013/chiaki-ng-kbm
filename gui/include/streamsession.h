@@ -245,6 +245,7 @@ class StreamSession : public QObject
 		bool mouse_look_active;
 		double mouse_look_sensitivity;
 		double mouse_look_deadzone;
+		double mouse_look_stick_floor;
 		double mouse_look_curve;
 		double mouse_look_smoothing;
 		bool mouse_look_invert_y;

@@ -565,12 +565,13 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_controller_state_set_idle(&touch_state);
 	chiaki_controller_state_set_idle(&mouse_state);
 	{
-		// Mouse look settings live next to chiaki-ng's own settings in the registry
-		// (HKCU\Software\Chiaki\Chiaki\settings), with no UI of their own.
+		// The KBM launcher stores its settings alongside chiaki-ng's own settings
+		// in HKCU\Software\Chiaki\Chiaki\settings.
 		QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
 		mouse_look_active = ml.value("settings/mouselook_enabled", true).toBool();
 		mouse_look_sensitivity = std::clamp(ml.value("settings/mouselook_sensitivity", 1.0).toDouble(), 0.05, 20.0);
 		mouse_look_deadzone = std::clamp(ml.value("settings/mouselook_deadzone", 0.20).toDouble(), 0.0, 0.9);
+		mouse_look_stick_floor = std::clamp(ml.value("settings/mouselook_stick_floor", 0.0).toDouble(), 0.0, 0.5);
 		mouse_look_curve = std::clamp(ml.value("settings/mouselook_curve", 0.8).toDouble(), 0.2, 3.0);
 		mouse_look_smoothing = std::clamp(ml.value("settings/mouselook_smoothing", 0.4).toDouble(), 0.0, 0.95);
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
@@ -1170,27 +1171,24 @@ void StreamSession::MouseLookTick()
 	mouse_look_smooth_y = mouse_look_smooth_y * mouse_look_smoothing + vy * (1.0 - mouse_look_smoothing);
 
 	int16_t out_x = 0, out_y = 0;
-	double speed = std::hypot(mouse_look_smooth_x, mouse_look_smooth_y);
-	if(speed > 0.001)
+	const double speed = std::hypot(mouse_look_smooth_x, mouse_look_smooth_y);
+	if(speed > 0.0)
 	{
-		double magnitude = speed * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
-		if(magnitude >= 0.01)
-		{
-			// Start just past the game's stick deadzone so small movements still turn the camera
-			double out = mouse_look_deadzone + (1.0 - mouse_look_deadzone) * std::min(1.0, std::pow(magnitude, mouse_look_curve));
-			out = std::min(out, 1.0);
-			double x = mouse_look_smooth_x / speed * out;
-			double y = mouse_look_smooth_y / speed * out;
-			if(mouse_look_invert_y)
-				y = -y;
-			out_x = (int16_t)std::clamp(x * 32767.0, -32767.0, 32767.0);
-			out_y = (int16_t)std::clamp(y * 32767.0, -32767.0, 32767.0);
-		}
-		else
-		{
-			mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
-		}
+		const double magnitude = std::min(1.0, speed * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED);
+		const double response = std::pow(magnitude, mouse_look_curve);
+		const double compensated = mouse_look_deadzone + (1.0 - mouse_look_deadzone) * response;
+
+		// Fade the output near rest so the floor and deadzone offset also return to zero smoothly.
+		const double fade = std::min(1.0, magnitude / 0.01);
+		const double out = std::max(compensated, mouse_look_stick_floor) * fade;
+		const double x = mouse_look_smooth_x / speed * out;
+		const double y = mouse_look_smooth_y / speed * out * (mouse_look_invert_y ? -1.0 : 1.0);
+		out_x = (int16_t)std::clamp(x * 32767.0, -32767.0, 32767.0);
+		out_y = (int16_t)std::clamp(y * 32767.0, -32767.0, 32767.0);
 	}
+
+	if(out_x == 0 && out_y == 0 && vx == 0.0 && vy == 0.0)
+		mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
 
 	if(out_x != mouse_state.right_x || out_y != mouse_state.right_y)
 	{

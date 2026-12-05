@@ -183,6 +183,7 @@ namespace ChiakiMouseLauncher
 		ActionRow capturing;
 		ControllerView pad;
 		TrackBar sensitivity, deadzone, bitrate;
+		TrackBar stickFloor, responseCurve, smoothing;
 		Label sensValue, deadValue, bitValue, status;
 		CheckBox invertY, mouseOnAtStart;
 		Button fps30, fps60;
@@ -474,6 +475,10 @@ namespace ChiakiMouseLauncher
 			deadzone.ValueChanged += delegate { deadValue.Text = (deadzone.Value / 100.0).ToString("0.00", CultureInfo.InvariantCulture); };
 			opts.Controls.Add(SliderRow(Strings.T("deadzone"), deadzone, deadValue));
 
+			stickFloor = AddMouseTuningSlider(opts, "stick_floor", 0, 50, 0);
+			responseCurve = AddMouseTuningSlider(opts, "response_curve", 20, 300, 80);
+			smoothing = AddMouseTuningSlider(opts, "mouse_smoothing", 0, 95, 40);
+
 			invertY = Check(Strings.T("invert_y"));
 			opts.Controls.Add(invertY);
 			mouseOnAtStart = Check(Strings.T("mouse_on"));
@@ -578,6 +583,15 @@ namespace ChiakiMouseLauncher
 			value.Margin = new Padding(4, 6, 0, 0);
 			p.Controls.Add(l); p.Controls.Add(t); p.Controls.Add(value);
 			return p;
+		}
+
+		TrackBar AddMouseTuningSlider(FlowLayoutPanel options, string label, int min, int max, int defaultValue)
+		{
+			TrackBar slider = Slider(min, max, defaultValue);
+			Label value = Text_((defaultValue / 100.0).ToString("0.00", CultureInfo.InvariantCulture), 10f, true, Theme.Text);
+			slider.ValueChanged += delegate { value.Text = (slider.Value / 100.0).ToString("0.00", CultureInfo.InvariantCulture); };
+			options.Controls.Add(SliderRow(Strings.T(label), slider, value));
+			return slider;
 		}
 
 		ComboBox ButtonPicker()
@@ -744,6 +758,9 @@ namespace ChiakiMouseLauncher
 				}
 				sensitivity.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_sensitivity"), 10) * 2), sensitivity);
 				deadzone.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_deadzone"), 0.2) * 100), deadzone);
+				stickFloor.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_stick_floor"), 0.0) * 100), stickFloor);
+				responseCurve.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_curve"), 0.8) * 100), responseCurve);
+				smoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing"), 0.4) * 100), smoothing);
 				invertY.Checked = ToBool(Get(s, "mouselook_invert_y"), false);
 				mouseOnAtStart.Checked = ToBool(Get(s, "mouselook_enabled"), true);
 				vehAuto.Checked = false;
@@ -780,6 +797,9 @@ namespace ChiakiMouseLauncher
 		{
 			foreach (Binding b in bindings) b.Key = b.DefaultKey;
 			sensitivity.Value = 20; deadzone.Value = 20; invertY.Checked = false; mouseOnAtStart.Checked = true;
+			stickFloor.Value = 0;
+			responseCurve.Value = 80;
+			smoothing.Value = 40;
 			SetFps(60); bitrate.Value = 10;
 			vehAuto.Checked = false; vehBeep.Checked = false;
 			vehExitE.Checked = true; vehExitAim.Checked = false; vehDetect.Checked = true;
@@ -805,6 +825,9 @@ namespace ChiakiMouseLauncher
 					CultureInfo inv = CultureInfo.InvariantCulture;
 					s.SetValue("mouselook_sensitivity", (sensitivity.Value / 2.0).ToString(inv), RegistryValueKind.String);
 					s.SetValue("mouselook_deadzone", (deadzone.Value / 100.0).ToString(inv), RegistryValueKind.String);
+				s.SetValue("mouselook_stick_floor", (stickFloor.Value / 100.0).ToString(inv), RegistryValueKind.String);
+				s.SetValue("mouselook_curve", (responseCurve.Value / 100.0).ToString(inv), RegistryValueKind.String);
+				s.SetValue("mouselook_smoothing", (smoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
 					s.SetValue("mouselook_invert_y", invertY.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("mouselook_enabled", mouseOnAtStart.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("vehicle_auto", vehAuto.Checked ? "true" : "false", RegistryValueKind.String);

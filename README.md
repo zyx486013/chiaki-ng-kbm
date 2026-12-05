@@ -96,6 +96,9 @@ The defaults follow the default control scheme of GTA VI, with the usual PC keys
 
 - **In-game camera sensitivity:** set it high, and turn off any camera acceleration. The console only sees stick movement, so the game's own sensitivity is the top speed; the launcher's *Sensitivity* sets how far the mouse pushes the stick.
 - **In-game deadzone:** set it low, then lower the launcher's *Deadzone offset* to match (for example 0.05–0.10).
+- **Stick floor:** sets a minimum stick output during steady movement. Leave it at 0.00 for fine aim when the game responds to small inputs. A higher floor makes small movements turn faster, and the output fades to zero when the mouse stops.
+- **Response curve:** 1.00 is linear. Higher values make fine movements gentler while keeping the maximum stick deflection. Lower values make small movements stronger.
+- **Mouse smoothing:** higher values bridge gaps between slow mouse reports, with more delay when starting, stopping, or reversing. 0.00 applies each update directly. Reconnect the stream after changing mouse settings.
 - **Smoother picture:** stream at 60 fps and use frame generation such as [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) (LSFG, ×2) on the chiaki-ng window for 120 fps.
 - **Wired network:** connect the PS5 and the PC with cables if you can. It makes the biggest difference to latency.
 
