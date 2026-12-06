@@ -631,7 +631,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	if(veh_detect)
 		veh_timer->start();
 	mouse_look_acc_x = mouse_look_acc_y = 0;
-	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
+	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
+	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
 	mouse_look_timer = new QTimer(this);
 	mouse_look_timer->setTimerType(Qt::PreciseTimer);
 	mouse_look_timer->setInterval(MOUSE_LOOK_UPDATE_INTERVAL_MS);
@@ -1044,8 +1045,9 @@ void StreamSession::SetMouseLookActive(bool active)
 void StreamSession::ResetMouseLook()
 {
 	mouse_look_acc_x = mouse_look_acc_y = 0;
-	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
-	mouse_look_smoothing_weight = 0.0;
+	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
+	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
+	mouse_look_input_speed = 0.0;
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	chiaki_controller_state_set_idle(&mouse_state);
@@ -1275,51 +1277,78 @@ void StreamSession::VehicleDetectTick()
 		veh_exit_pending = false; // still seated: △ didn't get us out
 }
 
+static double CancelPendingMouseLook(double movement, double &pending)
+{
+	const double canceled = std::clamp(-pending, std::min(0.0, movement), std::max(0.0, movement));
+	pending += canceled;
+	return movement - canceled;
+}
+
+static double FilterMouseLookAxis(double movement, double fast_weight, double slow_fraction, double fast_fraction,
+		double &slow_pending, double &fast_pending)
+{
+	// A reversal spends incoming counts canceling pending motion in the opposite direction first.
+	movement = CancelPendingMouseLook(movement, slow_pending);
+	movement = CancelPendingMouseLook(movement, fast_pending);
+
+	// Split new counts between fixed filters. A speed change never releases an old slow tail faster.
+	const double fast_input = movement * fast_weight;
+	slow_pending += movement - fast_input;
+	fast_pending += fast_input;
+	const double slow_output = slow_pending * slow_fraction;
+	const double fast_output = fast_pending * fast_fraction;
+	slow_pending -= slow_output;
+	fast_pending -= fast_output;
+	if(std::abs(slow_pending) < 1e-6)
+		slow_pending = 0.0;
+	if(std::abs(fast_pending) < 1e-6)
+		fast_pending = 0.0;
+	return slow_output + fast_output;
+}
+
 void StreamSession::MouseLookTick()
 {
 	double dt = (double)mouse_look_clock.restart();
 	dt = std::clamp(dt, 1.0, 50.0);
 
-	const double vx = mouse_look_acc_x / dt;
-	const double vy = mouse_look_acc_y / dt;
-	// A short timer tick should not make a single mouse count select the fast setting.
-	const double sample_speed = std::hypot(mouse_look_acc_x, mouse_look_acc_y)
-		/ std::max(dt, static_cast<double>(MOUSE_LOOK_UPDATE_INTERVAL_MS));
+	const int dx = mouse_look_acc_x;
+	const int dy = mouse_look_acc_y;
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 
-	// Include the previous filtered speed so the fast setting also applies at the end of a flick.
-	const double smoothing_speed = std::max(sample_speed, std::hypot(mouse_look_smooth_x, mouse_look_smooth_y));
-	const double speed_steps = smoothing_speed * mouse_look_speed_steps_per_unit;
+	// A short timer tick should not make a single mouse count select the fast setting.
+	const double sample_speed = std::hypot(dx, dy)
+		/ std::max(dt, static_cast<double>(MOUSE_LOOK_UPDATE_INTERVAL_MS));
+	// Use the recent input speed so a short burst at low speed has less effect on the blend.
+	const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);
+	mouse_look_input_speed += (sample_speed - mouse_look_input_speed) * transition;
+	const double speed_steps = mouse_look_input_speed * mouse_look_speed_steps_per_unit;
 	const double blend = std::clamp((speed_steps - mouse_look_slow_threshold_steps)
 		/ (mouse_look_fast_threshold_steps - mouse_look_slow_threshold_steps), 0.0, 1.0);
-	const double target_weight = blend * blend * (3.0 - 2.0 * blend);
-	// Ease changes over several input ticks so a raw-input burst cannot switch the filter in one tick.
-	const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);
-	mouse_look_smoothing_weight += (target_weight - mouse_look_smoothing_weight) * transition;
-	const double smoothing = mouse_look_smoothing_slow
-		+ (mouse_look_smoothing_fast - mouse_look_smoothing_slow) * mouse_look_smoothing_weight;
-	mouse_look_smooth_x = mouse_look_smooth_x * smoothing + vx * (1.0 - smoothing);
-	mouse_look_smooth_y = mouse_look_smooth_y * smoothing + vy * (1.0 - smoothing);
+	const double fast_weight = blend * blend * (3.0 - 2.0 * blend);
+	const double elapsed_ticks = dt / MOUSE_LOOK_UPDATE_INTERVAL_MS;
+	const double slow_fraction = 1.0 - std::pow(mouse_look_smoothing_slow, elapsed_ticks);
+	const double fast_fraction = 1.0 - std::pow(mouse_look_smoothing_fast, elapsed_ticks);
+	const double vx = FilterMouseLookAxis(dx, fast_weight, slow_fraction, fast_fraction,
+		mouse_look_slow_pending_x, mouse_look_fast_pending_x) / dt;
+	const double vy = FilterMouseLookAxis(dy, fast_weight, slow_fraction, fast_fraction,
+		mouse_look_slow_pending_y, mouse_look_fast_pending_y) / dt;
 
 	int16_t out_x = 0, out_y = 0;
-	const double speed = std::hypot(mouse_look_smooth_x, mouse_look_smooth_y);
+	const double speed = std::hypot(vx, vy);
 	if(speed > 0.0)
 	{
 		const double magnitude = std::min(1.0, speed * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED);
 		const double response = std::pow(magnitude, mouse_look_curve);
 		const double compensated = mouse_look_deadzone + (1.0 - mouse_look_deadzone) * response;
 
-		// Fade the output near rest so the floor and deadzone offset also return to zero smoothly.
+		// Fade the added floor and deadzone offset near rest, keeping the base response intact.
 		const double fade = std::min(1.0, magnitude / 0.01);
-		const double out = std::max(compensated, mouse_look_stick_floor) * fade;
-		const double x = mouse_look_smooth_x / speed * out;
-		const double y = mouse_look_smooth_y / speed * out * (mouse_look_invert_y ? -1.0 : 1.0);
+		const double out = response + (std::max(compensated, mouse_look_stick_floor) - response) * fade;
+		const double x = vx / speed * out;
+		const double y = vy / speed * out * (mouse_look_invert_y ? -1.0 : 1.0);
 		out_x = (int16_t)std::clamp(x * 32767.0, -32767.0, 32767.0);
 		out_y = (int16_t)std::clamp(y * 32767.0, -32767.0, 32767.0);
 	}
-
-	if(out_x == 0 && out_y == 0 && vx == 0.0 && vy == 0.0)
-		mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
 
 	if(out_x != mouse_state.right_x || out_y != mouse_state.right_y)
 	{

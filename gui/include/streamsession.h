@@ -260,10 +260,11 @@ class StreamSession : public QObject
 		double mouse_look_smoothing_fast;
 		int mouse_look_slow_threshold_steps;
 		int mouse_look_fast_threshold_steps;
-		double mouse_look_smoothing_weight = 0.0;
+		double mouse_look_input_speed = 0.0;
 		bool mouse_look_invert_y;
 		int mouse_look_acc_x, mouse_look_acc_y;
-		double mouse_look_smooth_x, mouse_look_smooth_y;
+		double mouse_look_slow_pending_x, mouse_look_slow_pending_y;
+		double mouse_look_fast_pending_x, mouse_look_fast_pending_y;
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;
 		void MouseLookTick();
