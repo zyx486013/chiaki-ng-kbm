@@ -4,7 +4,7 @@ name: Build chiaki-ng KBM for Windows
 # Everything in the release is built here, from this repository's source.
 on:
   push:
-    branches: [ kbm ]
+    branches: [ 'release/kbm-v0.2.5' ]
     tags: [ 'kbm-v*' ]
     # Text and picture changes don't need a 25-minute build
     paths-ignore: [ '**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', '.github/CODEOWNERS', '.github/funding.yml' ]
@@ -19,6 +19,8 @@ jobs:
   build:
     name: Windows x64 (msys2)
     runs-on: windows-latest
+    env:
+      KBM_RELEASE_COMMIT: d569446fdd5f421331539b1d8de0f6db9d7d5a89
     defaults:
       run:
         shell: msys2 {0}
@@ -30,6 +32,7 @@ jobs:
           git config --global core.eol lf
       - uses: actions/checkout@v7
         with:
+          ref: ${{ env.KBM_RELEASE_COMMIT }}
           submodules: recursive
       - uses: msys2/setup-msys2@v2
         with:
@@ -76,7 +79,7 @@ jobs:
 
       - name: Package
         run: |
-          VERSION="${GITHUB_REF_NAME//\//-}"
+          VERSION="${GITHUB_REF_NAME#release/}"
           cd dist
           zip -r "chiaki-ng-kbm-${VERSION}-win_x64.zip" chiaki-ng-kbm
           echo "PACKAGE=dist/chiaki-ng-kbm-${VERSION}-win_x64.zip" >> $GITHUB_ENV
@@ -88,9 +91,17 @@ jobs:
           if-no-files-found: error
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/kbm-v')
+        if: github.ref == 'refs/heads/release/kbm-v0.2.5'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" "${{ env.PACKAGE }}" --title "chiaki-ng KBM ${{ github.ref_name }}" --notes "Download the zip below, extract it anywhere and run **KBM Launcher.exe**. Setup steps and the default keys are in the [README](https://github.com/${{ github.repository }}#readme). Built by GitHub Actions from this tag's source." --verify-tag
+          $tag = "kbm-v0.2.5"
+          $notes = @'
+          - Smooth mouse speed before blending, so short bursts have less effect on switching between low- and high-speed smoothing.
+          - Route new mouse movement through separate filters to keep the rate of any pending movement stable when the mouse speeds up.
+          - Preserve very small base movements and fade only the extra deadzone and stick-floor compensation.
+
+          Extract the Windows x64 ZIP and run **KBM Launcher.exe**.
+          '@
+          gh release create $tag "$env:PACKAGE" --target "$env:KBM_RELEASE_COMMIT" --title "chiaki-ng KBM 0.2.5" --notes $notes
