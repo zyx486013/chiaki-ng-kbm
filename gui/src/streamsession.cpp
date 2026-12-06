@@ -68,12 +68,31 @@ static void ButtonFromName(const QString &name, uint32_t *bit, int *analog)
 #define MOUSE_LOOK_UPDATE_INTERVAL_MS 4
 // Mouse counts per millisecond that give a full stick deflection at sensitivity 1.0
 #define MOUSE_LOOK_FULL_SPEED 4.0
-// Blend between the smoothing settings across this range of mouse counts per millisecond.
-static constexpr double mouse_look_slow_speed = 0.4;
-static constexpr double mouse_look_fast_speed = 1.6;
+// Thresholds use 0.05 mouse counts per millisecond per step.
+static constexpr int mouse_look_speed_steps_per_unit = 20;
+static constexpr int mouse_look_speed_max_steps = 5 * mouse_look_speed_steps_per_unit;
+static constexpr int mouse_look_default_slow_steps = 8;
+static constexpr int mouse_look_default_fast_steps = 32;
+static const QString mouse_look_slow_threshold_key = QStringLiteral("settings/mouselook_slow_speed_threshold");
+static const QString mouse_look_fast_threshold_key = QStringLiteral("settings/mouselook_fast_speed_threshold");
 static constexpr double mouse_look_smoothing_transition_ms = 12.0;
 static constexpr double mouse_look_slow_smoothing_max = 0.99;
 static constexpr double mouse_look_fast_smoothing_max = 0.95;
+
+static int MouseLookSpeedSteps(double value, int fallback)
+{
+	if(!std::isfinite(value))
+		return fallback;
+	const double max_speed = static_cast<double>(mouse_look_speed_max_steps) / mouse_look_speed_steps_per_unit;
+	return static_cast<int>(std::round(std::clamp(value, 0.0, max_speed) * mouse_look_speed_steps_per_unit));
+}
+
+static int ReadMouseLookSpeedSteps(const QSettings &settings, const QString &key, int fallback)
+{
+	bool ok;
+	const double value = settings.value(key).toDouble(&ok);
+	return ok ? MouseLookSpeedSteps(value, fallback) : fallback;
+}
 
 #define SETSU_UPDATE_INTERVAL_MS 4
 #define STEAMDECK_UPDATE_INTERVAL_MS 4
@@ -582,6 +601,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		const double legacy_smoothing = ml.value("settings/mouselook_smoothing", 0.4).toDouble();
 		mouse_look_smoothing_slow = std::clamp(ml.value("settings/mouselook_smoothing_slow", legacy_smoothing).toDouble(), 0.0, mouse_look_slow_smoothing_max);
 		mouse_look_smoothing_fast = std::clamp(ml.value("settings/mouselook_smoothing_fast", legacy_smoothing).toDouble(), 0.0, mouse_look_fast_smoothing_max);
+		mouse_look_slow_threshold_steps = std::min(mouse_look_speed_max_steps - 1, ReadMouseLookSpeedSteps(ml, mouse_look_slow_threshold_key, mouse_look_default_slow_steps));
+		mouse_look_fast_threshold_steps = std::max(mouse_look_slow_threshold_steps + 1, ReadMouseLookSpeedSteps(ml, mouse_look_fast_threshold_key, mouse_look_default_fast_steps));
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
 		drive_toggle_key = KeyFromName(ml.value("keymap/drive_mode_toggle", QStringLiteral("V")).toString());
 		focus_key = KeyFromName(ml.value("keymap/focus_mode", QStringLiteral("CapsLock")).toString());
@@ -1062,6 +1083,40 @@ void StreamSession::SetMouseSmoothingFast(double value)
 	SetMouseLookParameter(mouse_look_smoothing_fast, value, 0.0, mouse_look_fast_smoothing_max, QStringLiteral("settings/mouselook_smoothing_fast"));
 }
 
+double StreamSession::GetMouseSlowSpeedThreshold() const
+{
+	return static_cast<double>(mouse_look_slow_threshold_steps) / mouse_look_speed_steps_per_unit;
+}
+
+double StreamSession::GetMouseFastSpeedThreshold() const
+{
+	return static_cast<double>(mouse_look_fast_threshold_steps) / mouse_look_speed_steps_per_unit;
+}
+
+void StreamSession::SetMouseSlowSpeedThreshold(double value)
+{
+	const int slow = std::min(mouse_look_speed_max_steps - 1, MouseLookSpeedSteps(value, mouse_look_slow_threshold_steps));
+	SetMouseLookThresholds(slow, std::max(slow + 1, mouse_look_fast_threshold_steps));
+}
+
+void StreamSession::SetMouseFastSpeedThreshold(double value)
+{
+	const int fast = std::max(1, MouseLookSpeedSteps(value, mouse_look_fast_threshold_steps));
+	SetMouseLookThresholds(std::min(fast - 1, mouse_look_slow_threshold_steps), fast);
+}
+
+void StreamSession::SetMouseLookThresholds(int slow_steps, int fast_steps)
+{
+	if(mouse_look_slow_threshold_steps == slow_steps && mouse_look_fast_threshold_steps == fast_steps)
+		return;
+	mouse_look_slow_threshold_steps = slow_steps;
+	mouse_look_fast_threshold_steps = fast_steps;
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(mouse_look_slow_threshold_key, QString::number(GetMouseSlowSpeedThreshold(), 'f', 2));
+	ml.setValue(mouse_look_fast_threshold_key, QString::number(GetMouseFastSpeedThreshold(), 'f', 2));
+	emit MouseLookSettingsChanged();
+}
+
 void StreamSession::SetMouseInvertY(bool value)
 {
 	if(mouse_look_invert_y == value)
@@ -1234,7 +1289,9 @@ void StreamSession::MouseLookTick()
 
 	// Include the previous filtered speed so the fast setting also applies at the end of a flick.
 	const double smoothing_speed = std::max(sample_speed, std::hypot(mouse_look_smooth_x, mouse_look_smooth_y));
-	const double blend = std::clamp((smoothing_speed - mouse_look_slow_speed) / (mouse_look_fast_speed - mouse_look_slow_speed), 0.0, 1.0);
+	const double speed_steps = smoothing_speed * mouse_look_speed_steps_per_unit;
+	const double blend = std::clamp((speed_steps - mouse_look_slow_threshold_steps)
+		/ (mouse_look_fast_threshold_steps - mouse_look_slow_threshold_steps), 0.0, 1.0);
 	const double target_weight = blend * blend * (3.0 - 2.0 * blend);
 	// Ease changes over several input ticks so a raw-input burst cannot switch the filter in one tick.
 	const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);

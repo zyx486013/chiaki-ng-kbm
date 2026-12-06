@@ -969,9 +969,9 @@ Item {
         modality: Qt.WindowModal
         title: qsTr("Mouse settings")
         width: 460
-        height: mouseControls.implicitHeight + 40
+        height: Math.max(minimumHeight, Math.min(mouseControls.implicitHeight + 40, Screen.desktopAvailableHeight - 64))
         minimumWidth: 380
-        minimumHeight: mouseControls.implicitHeight + 40
+        minimumHeight: 240
         x: transientParent ? Math.round(transientParent.x + (transientParent.width - width) / 2) : 0
         y: transientParent ? Math.round(transientParent.y + (transientParent.height - height) / 2) : 0
         color: Material.background
@@ -994,96 +994,132 @@ Item {
             onActivated: mouseSettingsWindow.close()
         }
 
-        ColumnLayout {
-            id: mouseControls
+        ScrollView {
+            id: mouseSettingsScroll
             anchors.fill: parent
             anchors.margins: 20
-            spacing: 8
+            contentWidth: availableWidth
+            contentHeight: mouseControls.implicitHeight
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-            MouseLookSlider {
-                id: sensitivitySlider
-                Layout.fillWidth: true
-                label: qsTr("Sensitivity")
-                from: 0.5
-                to: 20
-                stepSize: 0.5
-                decimals: 1
-                value: Chiaki.session ? Chiaki.session.mouseSensitivity : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseSensitivity = value;
+            ColumnLayout {
+                id: mouseControls
+                width: mouseSettingsScroll.availableWidth
+                spacing: 8
+
+                MouseLookSlider {
+                    id: sensitivitySlider
+                    Layout.fillWidth: true
+                    label: qsTr("Sensitivity")
+                    from: 0.5
+                    to: 20
+                    stepSize: 0.5
+                    decimals: 1
+                    value: Chiaki.session ? Chiaki.session.mouseSensitivity : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseSensitivity = value;
+                    }
                 }
-            }
 
-            MouseLookSlider {
-                Layout.fillWidth: true
-                label: qsTr("Deadzone offset")
-                to: 0.50
-                value: Chiaki.session ? Chiaki.session.mouseDeadzone : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseDeadzone = value;
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("Deadzone offset")
+                    to: 0.50
+                    value: Chiaki.session ? Chiaki.session.mouseDeadzone : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseDeadzone = value;
+                    }
                 }
-            }
 
-            MouseLookSlider {
-                Layout.fillWidth: true
-                label: qsTr("Stick floor")
-                to: 0.50
-                value: Chiaki.session ? Chiaki.session.mouseStickFloor : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseStickFloor = value;
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("Stick floor")
+                    to: 0.50
+                    value: Chiaki.session ? Chiaki.session.mouseStickFloor : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseStickFloor = value;
+                    }
                 }
-            }
 
-            MouseLookSlider {
-                Layout.fillWidth: true
-                label: qsTr("Response curve")
-                from: 0.20
-                to: 3.00
-                value: Chiaki.session ? Chiaki.session.mouseResponseCurve : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseResponseCurve = value;
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("Response curve")
+                    from: 0.20
+                    to: 3.00
+                    value: Chiaki.session ? Chiaki.session.mouseResponseCurve : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseResponseCurve = value;
+                    }
                 }
-            }
 
-            MouseLookSlider {
-                Layout.fillWidth: true
-                label: qsTr("Low-speed smoothing")
-                to: 0.99
-                value: Chiaki.session ? Chiaki.session.mouseSmoothingSlow : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseSmoothingSlow = value;
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("Low-speed smoothing")
+                    to: 0.99
+                    value: Chiaki.session ? Chiaki.session.mouseSmoothingSlow : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseSmoothingSlow = value;
+                    }
                 }
-            }
 
-            MouseLookSlider {
-                Layout.fillWidth: true
-                label: qsTr("High-speed smoothing")
-                to: 0.95
-                value: Chiaki.session ? Chiaki.session.mouseSmoothingFast : from
-                onEdited: value => {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseSmoothingFast = value;
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("High-speed smoothing")
+                    to: 0.95
+                    value: Chiaki.session ? Chiaki.session.mouseSmoothingFast : from
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseSmoothingFast = value;
+                    }
                 }
-            }
 
-            CheckBox {
-                text: qsTr("Invert Y axis")
-                checked: !!Chiaki.session && Chiaki.session.mouseInvertY
-                onToggled: {
-                    if (Chiaki.session)
-                        Chiaki.session.mouseInvertY = checked;
+                Label { text: qsTr("Transition speed (counts/ms)") }
+
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("Low-speed ends")
+                    to: 4.95
+                    stepSize: 0.05
+                    value: Chiaki.session ? Chiaki.session.mouseSlowSpeedThreshold : 0.40
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseSlowSpeedThreshold = value;
+                    }
                 }
-            }
 
-            Button {
-                Layout.alignment: Qt.AlignRight
-                text: qsTr("Done")
-                onClicked: mouseSettingsWindow.close()
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    label: qsTr("High-speed starts")
+                    from: 0.05
+                    to: 5.00
+                    stepSize: 0.05
+                    value: Chiaki.session ? Chiaki.session.mouseFastSpeedThreshold : 1.60
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseFastSpeedThreshold = value;
+                    }
+                }
+
+                CheckBox {
+                    text: qsTr("Invert Y axis")
+                    checked: !!Chiaki.session && Chiaki.session.mouseInvertY
+                    onToggled: {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseInvertY = checked;
+                    }
+                }
+
+                Button {
+                    Layout.alignment: Qt.AlignRight
+                    text: qsTr("Done")
+                    onClicked: mouseSettingsWindow.close()
+                }
             }
         }
     }

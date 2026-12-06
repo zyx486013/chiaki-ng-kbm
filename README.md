@@ -99,7 +99,8 @@ The defaults follow the default control scheme of GTA VI, with the usual PC keys
 - **Stick floor:** sets a minimum stick output during steady movement. Leave it at 0.00 for fine aim when the game responds to small inputs. A higher floor makes small movements turn faster, and the output fades to zero when the mouse stops.
 - **Response curve:** 1.00 is linear. Higher values make fine movements gentler while keeping the maximum stick deflection. Lower values make small movements stronger.
 - **Low-speed and high-speed smoothing:** adjust them separately for fine aiming and quick turns. The transition follows mouse speed over several input updates. The low-speed slider goes up to 0.99, with more delay as it approaches that limit.
-- **Mouse settings in a Windows stream:** press **Ctrl+O** and choose **Mouse settings** to adjust sensitivity, deadzone offset, stick floor, response curve, both smoothing values, or Y-axis inversion. Changes are saved immediately and take effect in the current stream.
+- **Smoothing speed thresholds:** *Low-speed ends* sets the speed at which the blend begins, and *High-speed starts* sets the speed at which it reaches the high-speed smoothing value. The defaults are 0.40 and 1.60 mouse counts per millisecond. The sliders keep the thresholds at least 0.05 apart.
+- **Mouse settings in a Windows stream:** press **Ctrl+O** and choose **Mouse settings** to adjust sensitivity, deadzone offset, stick floor, response curve, smoothing and its speed thresholds, or Y-axis inversion. Changes are saved immediately and take effect in the current stream.
 - **Smoother picture:** stream at 60 fps and use frame generation such as [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) (LSFG, ×2) on the chiaki-ng window for 120 fps.
 - **Wired network:** connect the PS5 and the PC with cables if you can. It makes the biggest difference to latency.
 

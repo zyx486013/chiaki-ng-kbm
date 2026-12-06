@@ -174,6 +174,12 @@ namespace ChiakiMouseLauncher
 	{
 		const string RegRoot = @"Software\Chiaki\Chiaki";
 		const string LauncherVersion = "6";
+		const int MouseSpeedStepsPerUnit = 20;
+		const int MouseSpeedMaxSteps = 5 * MouseSpeedStepsPerUnit;
+		const int DefaultSlowSpeedSteps = 8;
+		const int DefaultFastSpeedSteps = 32;
+		const string SlowSpeedThresholdKey = "mouselook_slow_speed_threshold";
+		const string FastSpeedThresholdKey = "mouselook_fast_speed_threshold";
 		static readonly string[] PsButtonNames = { "none", "l1", "r1", "l2", "r2", "l3", "r3", "cross", "moon", "pyramid", "box" };
 		static readonly string[] PsButtonLabels = { "—", "L1", "R1", "L2", "R2", "L3", "R3", "✕", "○", "△", "▢" };
 		CheckBox vehAuto, vehBeep, vehExitE, vehExitAim, vehDetect;
@@ -184,6 +190,7 @@ namespace ChiakiMouseLauncher
 		ControllerView pad;
 		TrackBar sensitivity, deadzone, bitrate;
 		TrackBar stickFloor, responseCurve, slowSmoothing, fastSmoothing;
+		TrackBar slowSpeedThreshold, fastSpeedThreshold;
 		Label sensValue, deadValue, bitValue, status;
 		CheckBox invertY, mouseOnAtStart;
 		Button fps30, fps60;
@@ -479,6 +486,19 @@ namespace ChiakiMouseLauncher
 			responseCurve = AddMouseTuningSlider(opts, "response_curve", 20, 300, 80);
 			slowSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_slow", 0, 99, 40);
 			fastSmoothing = AddMouseTuningSlider(opts, "mouse_smoothing_fast", 0, 95, 40);
+			opts.Controls.Add(Text_(Strings.T("mouse_speed_units"), 8.8f, false, Theme.Muted));
+			slowSpeedThreshold = AddMouseTuningSlider(opts, "mouse_slow_threshold", 0, MouseSpeedMaxSteps - 1, DefaultSlowSpeedSteps, MouseSpeedStepsPerUnit);
+			fastSpeedThreshold = AddMouseTuningSlider(opts, "mouse_fast_threshold", 1, MouseSpeedMaxSteps, DefaultFastSpeedSteps, MouseSpeedStepsPerUnit);
+			slowSpeedThreshold.ValueChanged += delegate
+			{
+				if (slowSpeedThreshold.Value >= fastSpeedThreshold.Value)
+					fastSpeedThreshold.Value = slowSpeedThreshold.Value + 1;
+			};
+			fastSpeedThreshold.ValueChanged += delegate
+			{
+				if (fastSpeedThreshold.Value <= slowSpeedThreshold.Value)
+					slowSpeedThreshold.Value = fastSpeedThreshold.Value - 1;
+			};
 
 			invertY = Check(Strings.T("invert_y"));
 			opts.Controls.Add(invertY);
@@ -586,11 +606,11 @@ namespace ChiakiMouseLauncher
 			return p;
 		}
 
-		TrackBar AddMouseTuningSlider(FlowLayoutPanel options, string label, int min, int max, int defaultValue)
+		TrackBar AddMouseTuningSlider(FlowLayoutPanel options, string label, int min, int max, int defaultValue, double stepsPerUnit = 100.0)
 		{
 			TrackBar slider = Slider(min, max, defaultValue);
-			Label value = Text_((defaultValue / 100.0).ToString("0.00", CultureInfo.InvariantCulture), 10f, true, Theme.Text);
-			slider.ValueChanged += delegate { value.Text = (slider.Value / 100.0).ToString("0.00", CultureInfo.InvariantCulture); };
+			Label value = Text_((defaultValue / stepsPerUnit).ToString("0.00", CultureInfo.InvariantCulture), 10f, true, Theme.Text);
+			slider.ValueChanged += delegate { value.Text = (slider.Value / stepsPerUnit).ToString("0.00", CultureInfo.InvariantCulture); };
 			options.Controls.Add(SliderRow(Strings.T(label), slider, value));
 			return slider;
 		}
@@ -746,6 +766,14 @@ namespace ChiakiMouseLauncher
 
 		static int Clamp(int v, TrackBar t) { return Math.Max(t.Minimum, Math.Min(t.Maximum, v)); }
 
+		static int ReadMouseSpeedSteps(RegistryKey settings, string key, int fallback)
+		{
+			double value = ToDouble(Get(settings, key), fallback / (double)MouseSpeedStepsPerUnit);
+			if (double.IsNaN(value) || double.IsInfinity(value)) return fallback;
+			double maxSpeed = MouseSpeedMaxSteps / (double)MouseSpeedStepsPerUnit;
+			return (int)Math.Round(Math.Max(0, Math.Min(maxSpeed, value)) * MouseSpeedStepsPerUnit, MidpointRounding.AwayFromZero);
+		}
+
 		void LoadSettings()
 		{
 			using (RegistryKey s = Registry.CurrentUser.OpenSubKey(RegRoot + @"\settings"))
@@ -764,6 +792,8 @@ namespace ChiakiMouseLauncher
 				double legacySmoothing = ToDouble(Get(s, "mouselook_smoothing"), 0.4);
 				slowSmoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing_slow"), legacySmoothing) * 100), slowSmoothing);
 				fastSmoothing.Value = Clamp((int)Math.Round(ToDouble(Get(s, "mouselook_smoothing_fast"), legacySmoothing) * 100), fastSmoothing);
+				slowSpeedThreshold.Value = Clamp(ReadMouseSpeedSteps(s, SlowSpeedThresholdKey, DefaultSlowSpeedSteps), slowSpeedThreshold);
+				fastSpeedThreshold.Value = Math.Max(slowSpeedThreshold.Value + 1, ReadMouseSpeedSteps(s, FastSpeedThresholdKey, DefaultFastSpeedSteps));
 				invertY.Checked = ToBool(Get(s, "mouselook_invert_y"), false);
 				mouseOnAtStart.Checked = ToBool(Get(s, "mouselook_enabled"), true);
 				vehAuto.Checked = false;
@@ -804,6 +834,8 @@ namespace ChiakiMouseLauncher
 			responseCurve.Value = 80;
 			slowSmoothing.Value = 40;
 			fastSmoothing.Value = 40;
+			slowSpeedThreshold.Value = DefaultSlowSpeedSteps;
+			fastSpeedThreshold.Value = DefaultFastSpeedSteps;
 			SetFps(60); bitrate.Value = 10;
 			vehAuto.Checked = false; vehBeep.Checked = false;
 			vehExitE.Checked = true; vehExitAim.Checked = false; vehDetect.Checked = true;
@@ -833,6 +865,8 @@ namespace ChiakiMouseLauncher
 				s.SetValue("mouselook_curve", (responseCurve.Value / 100.0).ToString(inv), RegistryValueKind.String);
 					s.SetValue("mouselook_smoothing_slow", (slowSmoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
 					s.SetValue("mouselook_smoothing_fast", (fastSmoothing.Value / 100.0).ToString(inv), RegistryValueKind.String);
+					s.SetValue(SlowSpeedThresholdKey, (slowSpeedThreshold.Value / (double)MouseSpeedStepsPerUnit).ToString("0.00", inv), RegistryValueKind.String);
+					s.SetValue(FastSpeedThresholdKey, (fastSpeedThreshold.Value / (double)MouseSpeedStepsPerUnit).ToString("0.00", inv), RegistryValueKind.String);
 					s.SetValue("mouselook_invert_y", invertY.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("mouselook_enabled", mouseOnAtStart.Checked ? "true" : "false", RegistryValueKind.String);
 					s.SetValue("vehicle_auto", vehAuto.Checked ? "true" : "false", RegistryValueKind.String);

@@ -165,6 +165,8 @@ class StreamSession : public QObject
 	Q_PROPERTY(double mouseResponseCurve READ GetMouseResponseCurve WRITE SetMouseResponseCurve NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseSmoothingSlow READ GetMouseSmoothingSlow WRITE SetMouseSmoothingSlow NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseSmoothingFast READ GetMouseSmoothingFast WRITE SetMouseSmoothingFast NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseSlowSpeedThreshold READ GetMouseSlowSpeedThreshold WRITE SetMouseSlowSpeedThreshold NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseFastSpeedThreshold READ GetMouseFastSpeedThreshold WRITE SetMouseFastSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
 
 	private:
@@ -256,6 +258,8 @@ class StreamSession : public QObject
 		double mouse_look_curve;
 		double mouse_look_smoothing_slow;
 		double mouse_look_smoothing_fast;
+		int mouse_look_slow_threshold_steps;
+		int mouse_look_fast_threshold_steps;
 		double mouse_look_smoothing_weight = 0.0;
 		bool mouse_look_invert_y;
 		int mouse_look_acc_x, mouse_look_acc_y;
@@ -264,6 +268,7 @@ class StreamSession : public QObject
 		QTimer *mouse_look_timer;
 		void MouseLookTick();
 		void SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key);
+		void SetMouseLookThresholds(int slow_steps, int fast_steps);
 
 		// Vehicle mode: while on, the keys for left stick up/down also press R2/L2 (gas/brake)
 		bool drive_mode;
@@ -431,6 +436,8 @@ class StreamSession : public QObject
 		double GetMouseResponseCurve() const { return mouse_look_curve; }
 		double GetMouseSmoothingSlow() const { return mouse_look_smoothing_slow; }
 		double GetMouseSmoothingFast() const { return mouse_look_smoothing_fast; }
+		double GetMouseSlowSpeedThreshold() const;
+		double GetMouseFastSpeedThreshold() const;
 		bool GetMouseInvertY() const { return mouse_look_invert_y; }
 		void SetMouseSensitivity(double value);
 		void SetMouseDeadzone(double value);
@@ -438,6 +445,8 @@ class StreamSession : public QObject
 		void SetMouseResponseCurve(double value);
 		void SetMouseSmoothingSlow(double value);
 		void SetMouseSmoothingFast(double value);
+		void SetMouseSlowSpeedThreshold(double value);
+		void SetMouseFastSpeedThreshold(double value);
 		void SetMouseInvertY(bool value);
 		void SetMouseLookActive(bool active);
 		void HandleRawMouse(int dx, int dy, uint16_t button_flags);
