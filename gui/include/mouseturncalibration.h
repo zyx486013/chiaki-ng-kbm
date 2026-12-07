@@ -60,6 +60,43 @@ class MouseTurnCalibration
 
 		bool HasSamples() const { return !curve_.empty(); }
 
+		static double CorrectSwipeRate(double rate, double rate_per_mouse_speed)
+		{
+			// Normalize the unsaturated swipe measurements to the slow swipe's degrees per count.
+			// Invert measured camera speed to find the smaller command needed for the same turn.
+			// rate_per_mouse_speed uses the sensitivity of the measurements (2.0).
+			constexpr double slow_degrees_per_count = 86.0 / 2386.0;
+			struct Swipe
+			{
+				double counts;
+				double duration_ms;
+				double degrees;
+			};
+			constexpr Swipe swipes[] = {
+				{2386.0, 6579.0, 86.0},
+				{2243.0, 3713.0, 99.0},
+				{2451.0, 3495.0, 131.0},
+			};
+
+			double previous_camera_rate = 0.0;
+			double previous_command_rate = 0.0;
+			for(const auto &swipe : swipes)
+			{
+				const double command_rate = swipe.counts / swipe.duration_ms * rate_per_mouse_speed;
+				const double camera_rate = swipe.degrees / swipe.duration_ms / slow_degrees_per_count * rate_per_mouse_speed;
+				if(rate <= camera_rate)
+				{
+					const double fraction = (rate - previous_camera_rate) / (camera_rate - previous_camera_rate);
+					return previous_command_rate + fraction * (command_rate - previous_command_rate);
+				}
+				previous_camera_rate = camera_rate;
+				previous_command_rate = command_rate;
+			}
+
+			// Keep the last measured gain at higher speeds. The stick can still reach full travel.
+			return rate / previous_camera_rate * previous_command_rate;
+		}
+
 		double StickForRate(double rate) const
 		{
 			if(!(rate > 0.0) || !HasSamples())

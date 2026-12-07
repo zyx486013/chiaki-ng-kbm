@@ -173,6 +173,7 @@ class StreamSession : public QObject
 	Q_PROPERTY(QString mouseSwipeReport READ GetMouseSwipeReport NOTIFY MouseSwipeReportChanged)
 	Q_PROPERTY(QVariantList mouseTurnSamples READ GetMouseTurnSamples NOTIFY MouseTurnCalibrationChanged)
 	Q_PROPERTY(bool mouseTurnCalibrationEnabled READ MouseTurnCalibrationEnabled WRITE SetMouseTurnCalibrationEnabled NOTIFY MouseTurnCalibrationChanged)
+	Q_PROPERTY(bool mouseSwipeCorrectionEnabled READ MouseSwipeCorrectionEnabled WRITE SetMouseSwipeCorrectionEnabled NOTIFY MouseTurnCalibrationChanged)
 	Q_PROPERTY(bool mouseTurnTestActive READ MouseTurnTestActive NOTIFY MouseTurnTestChanged)
 	Q_PROPERTY(QString mouseTurnTestMessage READ GetMouseTurnTestMessage NOTIFY MouseTurnTestChanged)
 
@@ -293,6 +294,7 @@ class StreamSession : public QObject
 		MouseTurnCalibration mouse_turn_calibration;
 		QVariantList mouse_turn_samples;
 		bool mouse_turn_calibration_enabled = false;
+		bool mouse_swipe_correction_enabled = false;
 		void SaveMouseTurnCalibration() const;
 		QElapsedTimer mouse_turn_test_clock;
 		int mouse_turn_test_percent = 0;
@@ -478,6 +480,8 @@ class StreamSession : public QObject
 		QVariantList GetMouseTurnSamples() const { return mouse_turn_samples; }
 		bool MouseTurnCalibrationEnabled() const { return mouse_turn_calibration_enabled; }
 		void SetMouseTurnCalibrationEnabled(bool enabled);
+		bool MouseSwipeCorrectionEnabled() const { return mouse_swipe_correction_enabled; }
+		void SetMouseSwipeCorrectionEnabled(bool enabled);
 		Q_INVOKABLE QString SetMouseTurnSamples(const QVariantList &samples);
 		bool MouseTurnTestActive() const { return mouse_turn_test_percent != 0; }
 		QString GetMouseTurnTestMessage() const { return mouse_turn_test_message; }

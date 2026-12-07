@@ -1198,6 +1198,16 @@ Item {
                         }
                     }
 
+                    CheckBox {
+                        text: qsTr("Correct horizontal swipe speed")
+                        enabled: !!Chiaki.session && Chiaki.session.mouseTurnCalibrationEnabled
+                        checked: !!Chiaki.session && Chiaki.session.mouseSwipeCorrectionEnabled
+                        onToggled: {
+                            if (Chiaki.session)
+                                Chiaki.session.mouseSwipeCorrectionEnabled = checked;
+                        }
+                    }
+
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -1228,7 +1238,7 @@ Item {
                             }
 
                             Button {
-                                text: qsTr("Test")
+                                text: shortTurnPulse.checked ? qsTr("Test 0.5 s") : qsTr("Test 1 s")
                                 onClicked: mouseSettingsWindow.launchTurnTest(modelData.percent, shortTurnPulse.checked)
                             }
                         }

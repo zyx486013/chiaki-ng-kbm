@@ -79,6 +79,7 @@ static constexpr double mouse_look_smoothing_transition_ms = 12.0;
 static constexpr double mouse_look_slow_smoothing_max = 0.99;
 static constexpr double mouse_look_fast_smoothing_max = 0.95;
 static const QString mouse_turn_calibration_key = QStringLiteral("settings/mouselook_turn_calibration");
+static constexpr double mouse_swipe_reference_sensitivity = 2.0;
 static constexpr int mouse_turn_test_countdown_ms = 3000;
 
 static bool ReadMouseTurnSamples(MouseTurnCalibration &calibration, const QVariantList &rows)
@@ -628,6 +629,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		{
 			mouse_turn_samples = turn_samples;
 			mouse_turn_calibration_enabled = turn_profile.value(QStringLiteral("enabled")).toBool();
+			mouse_swipe_correction_enabled = turn_profile.value(QStringLiteral("swipe_correction")).toBool();
 		}
 		drive_toggle_key = KeyFromName(ml.value("keymap/drive_mode_toggle", QStringLiteral("V")).toString());
 		focus_key = KeyFromName(ml.value("keymap/focus_mode", QStringLiteral("CapsLock")).toString());
@@ -1104,7 +1106,8 @@ void StreamSession::SaveMouseTurnCalibration() const
 	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
 	ml.setValue(mouse_turn_calibration_key, QVariantMap{
 		{QStringLiteral("samples"), mouse_turn_samples},
-		{QStringLiteral("enabled"), mouse_turn_calibration_enabled}
+		{QStringLiteral("enabled"), mouse_turn_calibration_enabled},
+		{QStringLiteral("swipe_correction"), mouse_swipe_correction_enabled}
 	});
 }
 
@@ -1124,6 +1127,15 @@ void StreamSession::SetMouseTurnCalibrationEnabled(bool enabled)
 	if(enabled == mouse_turn_calibration_enabled || (enabled && !mouse_turn_calibration.HasSamples()))
 		return;
 	mouse_turn_calibration_enabled = enabled;
+	SaveMouseTurnCalibration();
+	emit MouseTurnCalibrationChanged();
+}
+
+void StreamSession::SetMouseSwipeCorrectionEnabled(bool enabled)
+{
+	if(enabled == mouse_swipe_correction_enabled || !mouse_turn_calibration.HasSamples())
+		return;
+	mouse_swipe_correction_enabled = enabled;
 	SaveMouseTurnCalibration();
 	emit MouseTurnCalibrationChanged();
 }
@@ -1580,7 +1592,10 @@ void StreamSession::MouseLookTick()
 		if(mouse_turn_calibration_enabled)
 		{
 			// The measured curve covers horizontal turning only. Preserve vertical settings.
-			const double target_rate = std::abs(vx) * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
+			double target_rate = std::abs(vx) * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
+			if(mouse_swipe_correction_enabled)
+				target_rate = MouseTurnCalibration::CorrectSwipeRate(target_rate,
+					mouse_swipe_reference_sensitivity / MOUSE_LOOK_FULL_SPEED);
 			const double stick_x = mouse_turn_calibration.StickForRate(target_rate);
 			const double limit_x = std::sqrt(std::max(0.0, 1.0 - y * y));
 			x = std::copysign(std::min(stick_x, limit_x), vx);
