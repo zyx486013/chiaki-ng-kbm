@@ -78,6 +78,25 @@ static const QString mouse_look_fast_threshold_key = QStringLiteral("settings/mo
 static constexpr double mouse_look_smoothing_transition_ms = 12.0;
 static constexpr double mouse_look_slow_smoothing_max = 0.99;
 static constexpr double mouse_look_fast_smoothing_max = 0.95;
+static const QString mouse_turn_calibration_key = QStringLiteral("settings/mouselook_turn_calibration");
+static constexpr double mouse_swipe_reference_sensitivity = 2.0;
+static constexpr int mouse_turn_test_countdown_ms = 3000;
+
+static bool ReadMouseTurnSamples(MouseTurnCalibration &calibration, const QVariantList &rows)
+{
+	std::vector<MouseTurnCalibration::Sample> samples;
+	for(const auto &entry : rows)
+	{
+		const auto row = entry.toMap();
+		bool valid_percent, valid_angle;
+		const int percent = row.value(QStringLiteral("percent")).toInt(&valid_percent);
+		const double angle = row.value(QStringLiteral("angle")).toDouble(&valid_angle);
+		if(!valid_percent || !valid_angle)
+			return false;
+		samples.push_back({percent, angle});
+	}
+	return calibration.SetSamples(samples);
+}
 
 static int MouseLookSpeedSteps(double value, int fallback)
 {
@@ -604,6 +623,14 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		mouse_look_slow_threshold_steps = std::min(mouse_look_speed_max_steps - 1, ReadMouseLookSpeedSteps(ml, mouse_look_slow_threshold_key, mouse_look_default_slow_steps));
 		mouse_look_fast_threshold_steps = std::max(mouse_look_slow_threshold_steps + 1, ReadMouseLookSpeedSteps(ml, mouse_look_fast_threshold_key, mouse_look_default_fast_steps));
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
+		const auto turn_profile = ml.value(mouse_turn_calibration_key).toMap();
+		const auto turn_samples = turn_profile.value(QStringLiteral("samples")).toList();
+		if(ReadMouseTurnSamples(mouse_turn_calibration, turn_samples))
+		{
+			mouse_turn_samples = turn_samples;
+			mouse_turn_calibration_enabled = turn_profile.value(QStringLiteral("enabled")).toBool();
+			mouse_swipe_correction_enabled = turn_profile.value(QStringLiteral("swipe_correction")).toBool();
+		}
 		drive_toggle_key = KeyFromName(ml.value("keymap/drive_mode_toggle", QStringLiteral("V")).toString());
 		focus_key = KeyFromName(ml.value("keymap/focus_mode", QStringLiteral("CapsLock")).toString());
 		// Off by default: △ is used for much more than getting in and out of vehicles
@@ -960,6 +987,7 @@ void StreamSession::Start()
 
 void StreamSession::Stop()
 {
+	CancelMouseTurnTest();
 	mic_active.storeRelaxed(false);
 	chiaki_session_stop(&session);
 }
@@ -1042,17 +1070,227 @@ void StreamSession::SetMouseLookActive(bool active)
 	CHIAKI_LOGI(GetChiakiLog(), "Mouse look %s", active ? "on" : "off");
 }
 
-void StreamSession::ResetMouseLook()
+void StreamSession::ResetMouseLook(bool release_buttons)
 {
+	CancelMouseTurnTest();
+	if(mouse_swipe_recording && (!mouse_look_active || mouse_swipe_sample.first_ms >= 0))
+		StopMouseSwipeMeasurement(tr("Measurement interrupted. Open Mouse settings to start again."));
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
 	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
 	mouse_look_input_speed = 0.0;
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
-	chiaki_controller_state_set_idle(&mouse_state);
+	if(release_buttons)
+		chiaki_controller_state_set_idle(&mouse_state);
+	else
+		mouse_state.right_x = mouse_state.right_y = 0;
 	if(was_busy)
 		SendFeedbackState();
+}
+
+bool StreamSession::StartMouseSwipeMeasurement()
+{
+	CancelMouseTurnTest();
+	mouse_swipe_sample = {};
+	mouse_swipe_count = 0;
+	mouse_swipe_recording = mouse_look_active;
+	mouse_swipe_report = mouse_swipe_recording ? QString() : tr("Enable mouse look with F8, then start the measurement again.");
+	mouse_swipe_clock.start();
+	emit MouseSwipeReportChanged();
+	return mouse_swipe_recording;
+}
+
+void StreamSession::SaveMouseTurnCalibration() const
+{
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(mouse_turn_calibration_key, QVariantMap{
+		{QStringLiteral("samples"), mouse_turn_samples},
+		{QStringLiteral("enabled"), mouse_turn_calibration_enabled},
+		{QStringLiteral("swipe_correction"), mouse_swipe_correction_enabled}
+	});
+}
+
+QString StreamSession::SetMouseTurnSamples(const QVariantList &samples)
+{
+	if(!ReadMouseTurnSamples(mouse_turn_calibration, samples))
+		return tr("Enter at least two different positive angles. Angles must stay the same or increase as stick deflection increases.");
+	mouse_turn_samples = samples;
+	mouse_turn_calibration_enabled = true;
+	SaveMouseTurnCalibration();
+	emit MouseTurnCalibrationChanged();
+	return {};
+}
+
+void StreamSession::SetMouseTurnCalibrationEnabled(bool enabled)
+{
+	if(enabled == mouse_turn_calibration_enabled || (enabled && !mouse_turn_calibration.HasSamples()))
+		return;
+	mouse_turn_calibration_enabled = enabled;
+	SaveMouseTurnCalibration();
+	emit MouseTurnCalibrationChanged();
+}
+
+void StreamSession::SetMouseSwipeCorrectionEnabled(bool enabled)
+{
+	if(enabled == mouse_swipe_correction_enabled || !mouse_turn_calibration.HasSamples())
+		return;
+	mouse_swipe_correction_enabled = enabled;
+	SaveMouseTurnCalibration();
+	emit MouseTurnCalibrationChanged();
+}
+
+bool StreamSession::StartMouseTurnTest(int percent, bool short_pulse)
+{
+	if(!GetConnected() || !mouse_look_active || input_block || MouseTurnTestActive() || percent < 1 || percent > 100)
+		return false;
+	if(mouse_swipe_recording)
+		StopMouseSwipeMeasurement(tr("Measurement interrupted by the turn test."));
+	ResetMouseLook(false);
+	mouse_turn_test_percent = percent;
+	mouse_turn_test_duration_ms = short_pulse ? 500 : 1000;
+	mouse_turn_test_seconds_left = mouse_turn_test_countdown_ms / 1000;
+	mouse_turn_test_clock.start();
+	mouse_turn_test_message = tr("Turn test starts in %1 s. Hold your usual aim. Esc cancels.")
+		.arg(mouse_turn_test_seconds_left);
+	SendFeedbackState();
+	emit MouseTurnTestChanged();
+	return true;
+}
+
+void StreamSession::TickMouseTurnTest()
+{
+	if(!GetConnected())
+	{
+		CancelMouseTurnTest();
+		return;
+	}
+	const qint64 elapsed_ms = mouse_turn_test_clock.elapsed();
+	if(mouse_turn_test_deflection)
+	{
+		if(elapsed_ms >= mouse_turn_test_duration_ms)
+		{
+			const QString message = mouse_turn_test_duration_ms == 500
+				? tr("%1% short pulse completed. Compare your angle with half the 1-second angle.")
+				: tr("%1% turn test completed. Open Mouse settings to enter the angle.");
+			FinishMouseTurnTest(message.arg(mouse_turn_test_percent));
+		}
+		return;
+	}
+	if(elapsed_ms < mouse_turn_test_countdown_ms)
+	{
+		const int seconds_left = (mouse_turn_test_countdown_ms - elapsed_ms + 999) / 1000;
+		if(seconds_left != mouse_turn_test_seconds_left)
+		{
+			mouse_turn_test_seconds_left = seconds_left;
+			mouse_turn_test_message = tr("Turn test starts in %1 s. Hold your usual aim. Esc cancels.")
+				.arg(seconds_left);
+			emit MouseTurnTestChanged();
+		}
+		return;
+	}
+	mouse_turn_test_deflection = std::lround(mouse_turn_test_percent * 32767.0 / 100.0);
+	mouse_turn_test_clock.restart();
+	mouse_turn_test_message = tr("Testing at %1%. Esc cancels.").arg(mouse_turn_test_percent);
+	SendFeedbackState();
+	emit MouseTurnTestChanged();
+}
+
+void StreamSession::FinishMouseTurnTest(const QString &message)
+{
+	mouse_turn_test_percent = 0;
+	mouse_turn_test_deflection = 0;
+	mouse_turn_test_message = message;
+	SendFeedbackState();
+	emit MouseTurnTestChanged();
+}
+
+void StreamSession::CancelMouseTurnTest()
+{
+	if(MouseTurnTestActive())
+		FinishMouseTurnTest(tr("Turn test cancelled."));
+}
+
+void StreamSession::BlockInput(bool block)
+{
+	input_block = block ? 1 : 2;
+	if(block && MouseTurnTestActive())
+		CancelMouseTurnTest();
+	else
+		SendFeedbackState();
+}
+
+void StreamSession::ApplyMouseTurnTest(ChiakiControllerState &state) const
+{
+	if(MouseTurnTestActive() && !input_block)
+	{
+		state.right_x = mouse_turn_test_deflection;
+		state.right_y = 0;
+	}
+}
+
+void StreamSession::StopMouseSwipeMeasurement(const QString &message)
+{
+	mouse_swipe_recording = false;
+	if(!mouse_swipe_report.isEmpty())
+		mouse_swipe_report += QLatin1Char('\n');
+	mouse_swipe_report += message;
+	emit MouseSwipeReportChanged();
+}
+
+void StreamSession::RecordMouseSwipeTick(int dx, int dy, qint64 elapsed_ms, int16_t out_x, int16_t out_y)
+{
+	const qint64 now = mouse_swipe_clock.elapsed();
+	if(now >= 20000)
+	{
+		StopMouseSwipeMeasurement(tr("Measurement timed out. Open Mouse settings to start again."));
+		return;
+	}
+
+	auto &sample = mouse_swipe_sample;
+	if(dx != 0 || dy != 0)
+	{
+		if(sample.first_ms < 0)
+			sample.first_ms = now;
+		sample.last_ms = now;
+		sample.input_ms = now - sample.first_ms + elapsed_ms;
+		sample.dx += dx;
+		sample.dy += dy;
+	}
+	if(sample.first_ms < 0)
+		return;
+
+	// The preceding stick value was held over this elapsed interval.
+	sample.stick_x_ms += (mouse_state.right_x / 32767.0) * elapsed_ms;
+	if(std::hypot(mouse_state.right_x, mouse_state.right_y) >= 32765.0)
+		sample.saturated_ms += elapsed_ms;
+	sample.peak = std::max(sample.peak, std::hypot(out_x, out_y) / 32767.0);
+
+	const qint64 idle_ms = now - sample.last_ms;
+	const bool centered = out_x == 0 && out_y == 0;
+	if(idle_ms < 350 || (!centered && idle_ms < 2300))
+		return;
+
+	// Ignore incidental movement while waiting for a horizontal stroke.
+	if(std::abs(sample.dx) < 32 || std::abs(sample.dx) <= std::abs(sample.dy))
+	{
+		sample = {};
+		return;
+	}
+
+	if(!mouse_swipe_report.isEmpty())
+		mouse_swipe_report += QLatin1Char('\n');
+	const QString per_count = sample.dx != 0
+		? QString::number(std::abs(sample.stick_x_ms / sample.dx), 'f', 4) : QStringLiteral("-");
+	mouse_swipe_report += QStringLiteral("%1 | dx %2, dy %3 | %4 ms | stick-ms %5 | per count %6 | peak %7% | full stick %8 ms")
+		.arg(++mouse_swipe_count).arg(sample.dx).arg(sample.dy).arg(sample.input_ms)
+		.arg(sample.stick_x_ms, 0, 'f', 2).arg(per_count).arg(sample.peak * 100.0, 0, 'f', 1).arg(sample.saturated_ms);
+	if(!centered)
+		mouse_swipe_report += tr(" (still settling)");
+	mouse_swipe_sample = {};
+	mouse_swipe_clock.restart();
+	mouse_swipe_recording = mouse_swipe_count < 2;
+	emit MouseSwipeReportChanged();
 }
 
 void StreamSession::SetMouseSensitivity(double value)
@@ -1308,12 +1546,17 @@ static double FilterMouseLookAxis(double movement, double fast_weight, double sl
 
 void StreamSession::MouseLookTick()
 {
-	double dt = (double)mouse_look_clock.restart();
-	dt = std::clamp(dt, 1.0, 50.0);
+	const qint64 elapsed_ms = mouse_look_clock.restart();
+	const double dt = std::clamp(static_cast<double>(elapsed_ms), 1.0, 50.0);
 
 	const int dx = mouse_look_acc_x;
 	const int dy = mouse_look_acc_y;
 	mouse_look_acc_x = mouse_look_acc_y = 0;
+	if(MouseTurnTestActive())
+	{
+		TickMouseTurnTest();
+		return;
+	}
 
 	// A short timer tick should not make a single mouse count select the fast setting.
 	const double sample_speed = std::hypot(dx, dy)
@@ -1344,11 +1587,25 @@ void StreamSession::MouseLookTick()
 		// Fade the added floor and deadzone offset near rest, keeping the base response intact.
 		const double fade = std::min(1.0, magnitude / 0.01);
 		const double out = response + (std::max(compensated, mouse_look_stick_floor) - response) * fade;
-		const double x = vx / speed * out;
+		double x = vx / speed * out;
 		const double y = vy / speed * out * (mouse_look_invert_y ? -1.0 : 1.0);
+		if(mouse_turn_calibration_enabled)
+		{
+			// The measured curve covers horizontal turning only. Preserve vertical settings.
+			double target_rate = std::abs(vx) * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
+			if(mouse_swipe_correction_enabled)
+				target_rate = MouseTurnCalibration::CorrectSwipeRate(target_rate,
+					mouse_swipe_reference_sensitivity / MOUSE_LOOK_FULL_SPEED);
+			const double stick_x = mouse_turn_calibration.StickForRate(target_rate);
+			const double limit_x = std::sqrt(std::max(0.0, 1.0 - y * y));
+			x = std::copysign(std::min(stick_x, limit_x), vx);
+		}
 		out_x = (int16_t)std::clamp(x * 32767.0, -32767.0, 32767.0);
 		out_y = (int16_t)std::clamp(y * 32767.0, -32767.0, 32767.0);
 	}
+
+	if(mouse_swipe_recording)
+		RecordMouseSwipeTick(dx, dy, elapsed_ms, out_x, out_y);
 
 	if(out_x != mouse_state.right_x || out_y != mouse_state.right_y)
 	{
@@ -1838,6 +2095,7 @@ void StreamSession::DpadSendFeedbackState()
 			dpad_touch_stop_timer->start(NEW_DPAD_TOUCH_INTERVAL_MS);
 	}
 	chiaki_controller_state_or(&state, &state, &dpad_touch_state);
+	ApplyMouseTurnTest(state);
 	chiaki_session_set_controller_state(&session, &state);
 }
 
@@ -1896,6 +2154,7 @@ void StreamSession::SendFeedbackState()
 			dpad_touch_stop_timer->start(NEW_DPAD_TOUCH_INTERVAL_MS);
 	}
 	chiaki_controller_state_or(&state, &state, &dpad_touch_state);
+	ApplyMouseTurnTest(state);
 	chiaki_session_set_controller_state(&session, &state);
 }
 

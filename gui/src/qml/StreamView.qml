@@ -975,9 +975,60 @@ Item {
         x: transientParent ? Math.round(transientParent.x + (transientParent.width - width) / 2) : 0
         y: transientParent ? Math.round(transientParent.y + (transientParent.height - height) / 2) : 0
         color: Material.background
+        property var turnRows: []
+        property var turnSession: null
+        property string turnStatus: ""
+        property int queuedTurnPercent: 0
+        property bool queuedTurnShort: false
+
+        function loadTurnRows() {
+            const session = Chiaki.session;
+            turnSession = session;
+            turnStatus = "";
+            const saved = session ? session.mouseTurnSamples : [];
+            const rows = [10, 20, 30, 40, 50, 65].map(percent => ({percent: percent, angle: ""}));
+            for (const sample of saved) {
+                let row = rows.find(item => item.percent === sample.percent);
+                if (row)
+                    row.angle = String(sample.angle);
+                else
+                    rows.push({percent: sample.percent, angle: String(sample.angle)});
+            }
+            turnRows = rows.sort((a, b) => a.percent - b.percent);
+        }
+
+        function addTurnRow(percent) {
+            if (!turnRows.some(row => row.percent === percent))
+                turnRows = turnRows.concat({percent: percent, angle: ""}).sort((a, b) => a.percent - b.percent);
+        }
+
+        function updateTurnAngle(percent, angle) {
+            turnRows.find(row => row.percent === percent).angle = angle;
+        }
+
+        function launchTurnTest(percent, shortPulse) {
+            queuedTurnPercent = percent;
+            queuedTurnShort = shortPulse;
+            turnStatus = "";
+            close();
+            startTurnTest.restart();
+        }
+
+        function saveTurnRows() {
+            if (!Chiaki.session)
+                return;
+            const samples = turnRows.filter(row => row.angle.trim() !== "").map(row => ({
+                percent: row.percent,
+                angle: Number(row.angle.replace(",", "."))
+            }));
+            const error = Chiaki.session.SetMouseTurnSamples(samples);
+            turnStatus = error || qsTr("Horizontal turn calibration is active.");
+        }
 
         onVisibleChanged: {
             if (visible) {
+                if (turnSession !== Chiaki.session)
+                    loadTurnRows();
                 requestActivate();
                 view.grabInput(sensitivitySlider.focusItem);
             } else {
@@ -986,6 +1037,19 @@ Item {
                     transientParent.requestActivate();
             }
             view.updateOverlayInteractionActive();
+        }
+
+        Timer {
+            id: startTurnTest
+            interval: 200
+            onTriggered: {
+                if (!Chiaki.session || Chiaki.session !== mouseSettingsWindow.turnSession || mouseSettingsWindow.visible)
+                    return;
+                if (Chiaki.window.active && !menuController.open && !menuController.closing
+                        && Chiaki.session.StartMouseTurnTest(mouseSettingsWindow.queuedTurnPercent, mouseSettingsWindow.queuedTurnShort))
+                    return;
+                mouseSettingsWindow.turnStatus = qsTr("Turn test could not start. Enable mouse look with F8, then retry.");
+            }
         }
 
         Shortcut {
@@ -1115,12 +1179,171 @@ Item {
                     }
                 }
 
-                Button {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("Done")
-                    onClicked: mouseSettingsWindow.close()
+                CheckBox {
+                    id: showTurnCalibration
+                    text: qsTr("Turn calibration")
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: showTurnCalibration.checked
+
+                    CheckBox {
+                        text: qsTr("Use horizontal turn calibration")
+                        enabled: !!Chiaki.session && Chiaki.session.mouseTurnSamples.length > 0
+                        checked: !!Chiaki.session && Chiaki.session.mouseTurnCalibrationEnabled
+                        onToggled: {
+                            if (Chiaki.session)
+                                Chiaki.session.mouseTurnCalibrationEnabled = checked;
+                        }
+                    }
+
+                    CheckBox {
+                        text: qsTr("Correct horizontal swipe speed")
+                        enabled: !!Chiaki.session && Chiaki.session.mouseTurnCalibrationEnabled
+                        checked: !!Chiaki.session && Chiaki.session.mouseSwipeCorrectionEnabled
+                        onToggled: {
+                            if (Chiaki.session)
+                                Chiaki.session.mouseSwipeCorrectionEnabled = checked;
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Face a fixed landmark and keep your usual aim. Each test waits 3 seconds, then pushes right for 1 second. Reopen Mouse settings and enter the degrees turned. Enter 0 for no turn. Add a point between two steps if the turn jumps.")
+                    }
+
+                    Repeater {
+                        model: mouseSettingsWindow.turnRows
+
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+
+                            Label {
+                                Layout.preferredWidth: 48
+                                text: qsTr("%1%").arg(modelData.percent)
+                            }
+
+                            TextField {
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Degrees")
+                                text: modelData.angle
+                                validator: RegularExpressionValidator {
+                                    regularExpression: /[0-9]{1,4}([.,][0-9]{1,2})?/
+                                }
+                                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                onTextEdited: mouseSettingsWindow.updateTurnAngle(modelData.percent, text)
+                            }
+
+                            Button {
+                                text: shortTurnPulse.checked ? qsTr("Test 0.5 s") : qsTr("Test 1 s")
+                                onClicked: mouseSettingsWindow.launchTurnTest(modelData.percent, shortTurnPulse.checked)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Label { text: qsTr("Stick %") }
+
+                        SpinBox {
+                            id: additionalTurnPercent
+                            editable: true
+                            from: 1
+                            to: 100
+                            value: 35
+                        }
+
+                        Button {
+                            text: qsTr("Add point")
+                            onClicked: mouseSettingsWindow.addTurnRow(additionalTurnPercent.value)
+                        }
+                    }
+
+                    CheckBox {
+                        id: shortTurnPulse
+                        text: qsTr("Test a 0.5-second pulse for comparison")
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: shortTurnPulse.checked
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Compare this result with half the 1-second angle to check for time-based acceleration. Keep the 1-second angles in the calibration fields.")
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        wrapMode: Text.WordWrap
+                        text: mouseSettingsWindow.turnStatus || (Chiaki.session ? Chiaki.session.mouseTurnTestMessage : "")
+                    }
+
+                    Button {
+                        text: qsTr("Save and enable")
+                        enabled: !!Chiaki.session && !shortTurnPulse.checked
+                        onClicked: mouseSettingsWindow.saveTurnRows()
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Swipe the same distance slowly, wait 3 seconds, then swipe it faster. Wait 3 seconds and reopen Mouse settings for the result.")
+                }
+
+                TextArea {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    text: Chiaki.session ? Chiaki.session.mouseSwipeReport : ""
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Button {
+                        text: qsTr("Measure two swipes")
+                        enabled: !!Chiaki.session
+                        onClicked: {
+                            if (Chiaki.session && Chiaki.session.StartMouseSwipeMeasurement())
+                                mouseSettingsWindow.close();
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Button {
+                        text: qsTr("Done")
+                        onClicked: mouseSettingsWindow.close()
+                    }
                 }
             }
+        }
+    }
+
+    Rectangle {
+        id: turnTestBanner
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 24
+        width: Math.min(view.width - 32, turnTestLabel.implicitWidth + 24)
+        height: turnTestLabel.height + 12
+        radius: 6
+        color: "#dd202020"
+        visible: !!Chiaki.session && Chiaki.session.mouseTurnTestActive
+
+        Label {
+            id: turnTestLabel
+            anchors.centerIn: parent
+            width: parent.width - 24
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            color: "white"
+            text: Chiaki.session ? Chiaki.session.mouseTurnTestMessage : ""
         }
     }
 
@@ -1514,6 +1737,10 @@ Item {
     }
     Connections {
         target: Chiaki.session
+
+        function onMouseTurnTestChanged() {
+            Chiaki.window.requestOverlayUpdate();
+        }
 
         function onConnectedChanged() {
             if (Chiaki.settings.audioVideoDisabled & 0x02)

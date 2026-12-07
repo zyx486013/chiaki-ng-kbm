@@ -31,6 +31,7 @@
 #include "sessionlog.h"
 #include "controllermanager.h"
 #include "settings.h"
+#include "mouseturncalibration.h"
 
 #include <QObject>
 #include <QImage>
@@ -42,6 +43,7 @@
 #include <QThread>
 #include <QWaitCondition>
 #include <QAtomicInteger>
+#include <QVariant>
 #if CHIAKI_GUI_ENABLE_SPEEX
 #include <QQueue>
 #include <speex/speex_echo.h>
@@ -168,6 +170,12 @@ class StreamSession : public QObject
 	Q_PROPERTY(double mouseSlowSpeedThreshold READ GetMouseSlowSpeedThreshold WRITE SetMouseSlowSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseFastSpeedThreshold READ GetMouseFastSpeedThreshold WRITE SetMouseFastSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(QString mouseSwipeReport READ GetMouseSwipeReport NOTIFY MouseSwipeReportChanged)
+	Q_PROPERTY(QVariantList mouseTurnSamples READ GetMouseTurnSamples NOTIFY MouseTurnCalibrationChanged)
+	Q_PROPERTY(bool mouseTurnCalibrationEnabled READ MouseTurnCalibrationEnabled WRITE SetMouseTurnCalibrationEnabled NOTIFY MouseTurnCalibrationChanged)
+	Q_PROPERTY(bool mouseSwipeCorrectionEnabled READ MouseSwipeCorrectionEnabled WRITE SetMouseSwipeCorrectionEnabled NOTIFY MouseTurnCalibrationChanged)
+	Q_PROPERTY(bool mouseTurnTestActive READ MouseTurnTestActive NOTIFY MouseTurnTestChanged)
+	Q_PROPERTY(QString mouseTurnTestMessage READ GetMouseTurnTestMessage NOTIFY MouseTurnTestChanged)
 
 	private:
 		SessionLog log;
@@ -270,6 +278,33 @@ class StreamSession : public QObject
 		void MouseLookTick();
 		void SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key);
 		void SetMouseLookThresholds(int slow_steps, int fast_steps);
+		struct MouseSwipeSample {
+			qint64 dx = 0, dy = 0;
+			qint64 first_ms = -1, last_ms = 0, input_ms = 0;
+			double stick_x_ms = 0.0, peak = 0.0;
+			qint64 saturated_ms = 0;
+		};
+		MouseSwipeSample mouse_swipe_sample;
+		QElapsedTimer mouse_swipe_clock;
+		int mouse_swipe_count = 0;
+		bool mouse_swipe_recording = false;
+		QString mouse_swipe_report;
+		void RecordMouseSwipeTick(int dx, int dy, qint64 elapsed_ms, int16_t out_x, int16_t out_y);
+		void StopMouseSwipeMeasurement(const QString &message);
+		MouseTurnCalibration mouse_turn_calibration;
+		QVariantList mouse_turn_samples;
+		bool mouse_turn_calibration_enabled = false;
+		bool mouse_swipe_correction_enabled = false;
+		void SaveMouseTurnCalibration() const;
+		QElapsedTimer mouse_turn_test_clock;
+		int mouse_turn_test_percent = 0;
+		int mouse_turn_test_duration_ms = 0;
+		int mouse_turn_test_seconds_left = 0;
+		int16_t mouse_turn_test_deflection = 0;
+		QString mouse_turn_test_message;
+		void TickMouseTurnTest();
+		void FinishMouseTurnTest(const QString &message);
+		void ApplyMouseTurnTest(ChiakiControllerState &state) const;
 
 		// Vehicle mode: while on, the keys for left stick up/down also press R2/L2 (gas/brake)
 		bool drive_mode;
@@ -440,6 +475,18 @@ class StreamSession : public QObject
 		double GetMouseSlowSpeedThreshold() const;
 		double GetMouseFastSpeedThreshold() const;
 		bool GetMouseInvertY() const { return mouse_look_invert_y; }
+		QString GetMouseSwipeReport() const { return mouse_swipe_report; }
+		Q_INVOKABLE bool StartMouseSwipeMeasurement();
+		QVariantList GetMouseTurnSamples() const { return mouse_turn_samples; }
+		bool MouseTurnCalibrationEnabled() const { return mouse_turn_calibration_enabled; }
+		void SetMouseTurnCalibrationEnabled(bool enabled);
+		bool MouseSwipeCorrectionEnabled() const { return mouse_swipe_correction_enabled; }
+		void SetMouseSwipeCorrectionEnabled(bool enabled);
+		Q_INVOKABLE QString SetMouseTurnSamples(const QVariantList &samples);
+		bool MouseTurnTestActive() const { return mouse_turn_test_percent != 0; }
+		QString GetMouseTurnTestMessage() const { return mouse_turn_test_message; }
+		Q_INVOKABLE bool StartMouseTurnTest(int percent, bool short_pulse);
+		void CancelMouseTurnTest();
 		void SetMouseSensitivity(double value);
 		void SetMouseDeadzone(double value);
 		void SetMouseStickFloor(double value);
@@ -451,7 +498,7 @@ class StreamSession : public QObject
 		void SetMouseInvertY(bool value);
 		void SetMouseLookActive(bool active);
 		void HandleRawMouse(int dx, int dy, uint16_t button_flags);
-		void ResetMouseLook();
+		void ResetMouseLook(bool release_buttons = true);
 #if CHIAKI_GUI_ENABLE_SPEEX
 		bool ProcessMicFrame(int16_t *echo_buf);
 #endif
@@ -459,7 +506,7 @@ class StreamSession : public QObject
 		void DrainMicRingBuffer();
 		void ReadMic(const QByteArray &micdata);
 
-		void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
+		void BlockInput(bool block);
 
 	signals:
 		void FfmpegFrameAvailable();
@@ -478,6 +525,9 @@ class StreamSession : public QObject
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
 		void MouseLookSettingsChanged();
+		void MouseSwipeReportChanged();
+		void MouseTurnCalibrationChanged();
+		void MouseTurnTestChanged();
 		void MutedChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();

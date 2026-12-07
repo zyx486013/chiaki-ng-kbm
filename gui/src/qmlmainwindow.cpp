@@ -7754,6 +7754,10 @@ bool QmlMainWindow::event(QEvent *event)
         mouse_look_capture_timer->start();
     }
     switch (event->type()) {
+    case QEvent::WindowDeactivate:
+        if (session)
+            session->CancelMouseTurnTest();
+        break;
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonRelease:
@@ -7781,6 +7785,10 @@ bool QmlMainWindow::event(QEvent *event)
         }
         break;
     case QEvent::KeyPress:
+        if (session && session->MouseTurnTestActive() && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            session->CancelMouseTurnTest();
+            return true;
+        }
         if (handleShortcut(static_cast<QKeyEvent*>(event)))
             return true;
     case QEvent::KeyRelease:
