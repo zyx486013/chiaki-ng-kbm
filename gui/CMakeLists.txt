@@ -26,6 +26,7 @@ set(SOURCE_FILES
 	src/discoverymanager.cpp
 	include/streamsession.h
 	src/streamsession.cpp
+	include/mouseturncalibration.h
 	include/mouselook_win.h
 	src/mouselook_win.cpp
 	include/sessionlog.h
