@@ -1115,10 +1115,39 @@ Item {
                     }
                 }
 
-                Button {
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("Done")
-                    onClicked: mouseSettingsWindow.close()
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Swipe the same distance slowly, wait 3 seconds, then swipe it faster. Wait 3 seconds and reopen Mouse settings for the result.")
+                }
+
+                TextArea {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    text: Chiaki.session ? Chiaki.session.mouseSwipeReport : ""
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Button {
+                        text: qsTr("Measure two swipes")
+                        enabled: !!Chiaki.session
+                        onClicked: {
+                            if (Chiaki.session && Chiaki.session.StartMouseSwipeMeasurement())
+                                mouseSettingsWindow.close();
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Button {
+                        text: qsTr("Done")
+                        onClicked: mouseSettingsWindow.close()
+                    }
                 }
             }
         }

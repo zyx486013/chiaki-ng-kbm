@@ -1044,6 +1044,8 @@ void StreamSession::SetMouseLookActive(bool active)
 
 void StreamSession::ResetMouseLook()
 {
+	if(mouse_swipe_recording && (!mouse_look_active || mouse_swipe_sample.first_ms >= 0))
+		StopMouseSwipeMeasurement(tr("Measurement interrupted. Open Mouse settings to start again."));
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
 	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
@@ -1053,6 +1055,74 @@ void StreamSession::ResetMouseLook()
 	chiaki_controller_state_set_idle(&mouse_state);
 	if(was_busy)
 		SendFeedbackState();
+}
+
+bool StreamSession::StartMouseSwipeMeasurement()
+{
+	mouse_swipe_sample = {};
+	mouse_swipe_count = 0;
+	mouse_swipe_recording = mouse_look_active;
+	mouse_swipe_report = mouse_swipe_recording ? QString() : tr("Enable mouse look with F8, then start the measurement again.");
+	mouse_swipe_clock.start();
+	emit MouseSwipeReportChanged();
+	return mouse_swipe_recording;
+}
+
+void StreamSession::StopMouseSwipeMeasurement(const QString &message)
+{
+	mouse_swipe_recording = false;
+	if(!mouse_swipe_report.isEmpty())
+		mouse_swipe_report += QLatin1Char('\n');
+	mouse_swipe_report += message;
+	emit MouseSwipeReportChanged();
+}
+
+void StreamSession::RecordMouseSwipeTick(int dx, int dy, qint64 elapsed_ms, int16_t out_x, int16_t out_y)
+{
+	const qint64 now = mouse_swipe_clock.elapsed();
+	if(now >= 20000)
+	{
+		StopMouseSwipeMeasurement(tr("Measurement timed out. Open Mouse settings to start again."));
+		return;
+	}
+
+	auto &sample = mouse_swipe_sample;
+	if(dx != 0 || dy != 0)
+	{
+		if(sample.first_ms < 0)
+			sample.first_ms = now;
+		sample.last_ms = now;
+		sample.input_ms = now - sample.first_ms + elapsed_ms;
+		sample.dx += dx;
+		sample.dy += dy;
+	}
+	if(sample.first_ms < 0)
+		return;
+
+	// The preceding stick value was held over this elapsed interval.
+	sample.stick_x_ms += (mouse_state.right_x / 32767.0) * elapsed_ms;
+	if(std::hypot(mouse_state.right_x, mouse_state.right_y) >= 32765.0)
+		sample.saturated_ms += elapsed_ms;
+	sample.peak = std::max(sample.peak, std::hypot(out_x, out_y) / 32767.0);
+
+	const qint64 idle_ms = now - sample.last_ms;
+	const bool centered = out_x == 0 && out_y == 0;
+	if(idle_ms < 350 || (!centered && idle_ms < 2300))
+		return;
+
+	if(!mouse_swipe_report.isEmpty())
+		mouse_swipe_report += QLatin1Char('\n');
+	const QString per_count = sample.dx != 0
+		? QString::number(std::abs(sample.stick_x_ms / sample.dx), 'f', 4) : QStringLiteral("-");
+	mouse_swipe_report += QStringLiteral("%1 | dx %2, dy %3 | %4 ms | stick-ms %5 | per count %6 | peak %7% | full stick %8 ms")
+		.arg(++mouse_swipe_count).arg(sample.dx).arg(sample.dy).arg(sample.input_ms)
+		.arg(sample.stick_x_ms, 0, 'f', 2).arg(per_count).arg(sample.peak * 100.0, 0, 'f', 1).arg(sample.saturated_ms);
+	if(!centered)
+		mouse_swipe_report += tr(" (still settling)");
+	mouse_swipe_sample = {};
+	mouse_swipe_clock.restart();
+	mouse_swipe_recording = mouse_swipe_count < 2;
+	emit MouseSwipeReportChanged();
 }
 
 void StreamSession::SetMouseSensitivity(double value)
@@ -1308,8 +1378,8 @@ static double FilterMouseLookAxis(double movement, double fast_weight, double sl
 
 void StreamSession::MouseLookTick()
 {
-	double dt = (double)mouse_look_clock.restart();
-	dt = std::clamp(dt, 1.0, 50.0);
+	const qint64 elapsed_ms = mouse_look_clock.restart();
+	const double dt = std::clamp(static_cast<double>(elapsed_ms), 1.0, 50.0);
 
 	const int dx = mouse_look_acc_x;
 	const int dy = mouse_look_acc_y;
@@ -1349,6 +1419,9 @@ void StreamSession::MouseLookTick()
 		out_x = (int16_t)std::clamp(x * 32767.0, -32767.0, 32767.0);
 		out_y = (int16_t)std::clamp(y * 32767.0, -32767.0, 32767.0);
 	}
+
+	if(mouse_swipe_recording)
+		RecordMouseSwipeTick(dx, dy, elapsed_ms, out_x, out_y);
 
 	if(out_x != mouse_state.right_x || out_y != mouse_state.right_y)
 	{

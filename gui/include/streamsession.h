@@ -168,6 +168,7 @@ class StreamSession : public QObject
 	Q_PROPERTY(double mouseSlowSpeedThreshold READ GetMouseSlowSpeedThreshold WRITE SetMouseSlowSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseFastSpeedThreshold READ GetMouseFastSpeedThreshold WRITE SetMouseFastSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(QString mouseSwipeReport READ GetMouseSwipeReport NOTIFY MouseSwipeReportChanged)
 
 	private:
 		SessionLog log;
@@ -270,6 +271,19 @@ class StreamSession : public QObject
 		void MouseLookTick();
 		void SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key);
 		void SetMouseLookThresholds(int slow_steps, int fast_steps);
+		struct MouseSwipeSample {
+			qint64 dx = 0, dy = 0;
+			qint64 first_ms = -1, last_ms = 0, input_ms = 0;
+			double stick_x_ms = 0.0, peak = 0.0;
+			qint64 saturated_ms = 0;
+		};
+		MouseSwipeSample mouse_swipe_sample;
+		QElapsedTimer mouse_swipe_clock;
+		int mouse_swipe_count = 0;
+		bool mouse_swipe_recording = false;
+		QString mouse_swipe_report;
+		void RecordMouseSwipeTick(int dx, int dy, qint64 elapsed_ms, int16_t out_x, int16_t out_y);
+		void StopMouseSwipeMeasurement(const QString &message);
 
 		// Vehicle mode: while on, the keys for left stick up/down also press R2/L2 (gas/brake)
 		bool drive_mode;
@@ -440,6 +454,8 @@ class StreamSession : public QObject
 		double GetMouseSlowSpeedThreshold() const;
 		double GetMouseFastSpeedThreshold() const;
 		bool GetMouseInvertY() const { return mouse_look_invert_y; }
+		QString GetMouseSwipeReport() const { return mouse_swipe_report; }
+		Q_INVOKABLE bool StartMouseSwipeMeasurement();
 		void SetMouseSensitivity(double value);
 		void SetMouseDeadzone(double value);
 		void SetMouseStickFloor(double value);
@@ -478,6 +494,7 @@ class StreamSession : public QObject
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
 		void MouseLookSettingsChanged();
+		void MouseSwipeReportChanged();
 		void MutedChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();
