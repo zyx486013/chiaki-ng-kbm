@@ -27,6 +27,7 @@ set(SOURCE_FILES
 	include/streamsession.h
 	src/streamsession.cpp
 	include/mouseturncalibration.h
+	include/mouseaimresponse.h
 	include/mouselook_win.h
 	src/mouselook_win.cpp
 	include/sessionlog.h

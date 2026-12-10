@@ -32,6 +32,7 @@
 #include "controllermanager.h"
 #include "settings.h"
 #include "mouseturncalibration.h"
+#include "mouseaimresponse.h"
 
 #include <QObject>
 #include <QImage>
@@ -170,6 +171,9 @@ class StreamSession : public QObject
 	Q_PROPERTY(double mouseSlowSpeedThreshold READ GetMouseSlowSpeedThreshold WRITE SetMouseSlowSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseFastSpeedThreshold READ GetMouseFastSpeedThreshold WRITE SetMouseFastSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(bool mouseResponsiveAim READ GetMouseResponsiveAim WRITE SetMouseResponsiveAim NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseFineAimRatio READ GetMouseFineAimRatio WRITE SetMouseFineAimRatio NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseAimTrackingGain READ GetMouseAimTrackingGain WRITE SetMouseAimTrackingGain NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(QString mouseSwipeReport READ GetMouseSwipeReport NOTIFY MouseSwipeReportChanged)
 	Q_PROPERTY(QVariantList mouseTurnSamples READ GetMouseTurnSamples NOTIFY MouseTurnCalibrationChanged)
 	Q_PROPERTY(bool mouseTurnCalibrationEnabled READ MouseTurnCalibrationEnabled WRITE SetMouseTurnCalibrationEnabled NOTIFY MouseTurnCalibrationChanged)
@@ -273,9 +277,15 @@ class StreamSession : public QObject
 		int mouse_look_acc_x, mouse_look_acc_y;
 		double mouse_look_slow_pending_x, mouse_look_slow_pending_y;
 		double mouse_look_fast_pending_x, mouse_look_fast_pending_y;
+		bool mouse_responsive_aim = false;
+		bool mouse_responsive_aim_active = false;
+		double mouse_fine_aim_ratio = 0.80;
+		double mouse_aim_tracking_gain = 1.00;
+		MouseAimResponse mouse_aim_x, mouse_aim_y;
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;
 		void MouseLookTick();
+		void ResetMouseLookMotion();
 		void SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key);
 		void SetMouseLookThresholds(int slow_steps, int fast_steps);
 		struct MouseSwipeSample {
@@ -475,6 +485,9 @@ class StreamSession : public QObject
 		double GetMouseSlowSpeedThreshold() const;
 		double GetMouseFastSpeedThreshold() const;
 		bool GetMouseInvertY() const { return mouse_look_invert_y; }
+		bool GetMouseResponsiveAim() const { return mouse_responsive_aim; }
+		double GetMouseFineAimRatio() const { return mouse_fine_aim_ratio; }
+		double GetMouseAimTrackingGain() const { return mouse_aim_tracking_gain; }
 		QString GetMouseSwipeReport() const { return mouse_swipe_report; }
 		Q_INVOKABLE bool StartMouseSwipeMeasurement();
 		QVariantList GetMouseTurnSamples() const { return mouse_turn_samples; }
@@ -496,6 +509,9 @@ class StreamSession : public QObject
 		void SetMouseSlowSpeedThreshold(double value);
 		void SetMouseFastSpeedThreshold(double value);
 		void SetMouseInvertY(bool value);
+		void SetMouseResponsiveAim(bool enabled);
+		void SetMouseFineAimRatio(double value);
+		void SetMouseAimTrackingGain(double value);
 		void SetMouseLookActive(bool active);
 		void HandleRawMouse(int dx, int dy, uint16_t button_flags);
 		void ResetMouseLook(bool release_buttons = true);

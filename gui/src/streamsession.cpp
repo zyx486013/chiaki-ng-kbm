@@ -78,6 +78,9 @@ static const QString mouse_look_fast_threshold_key = QStringLiteral("settings/mo
 static constexpr double mouse_look_smoothing_transition_ms = 12.0;
 static constexpr double mouse_look_slow_smoothing_max = 0.99;
 static constexpr double mouse_look_fast_smoothing_max = 0.95;
+static const QString mouse_responsive_aim_key = QStringLiteral("settings/mouselook_responsive_aim");
+static const QString mouse_fine_aim_ratio_key = QStringLiteral("settings/mouselook_fine_aim_ratio");
+static const QString mouse_aim_tracking_gain_key = QStringLiteral("settings/mouselook_aim_tracking_gain");
 static const QString mouse_turn_calibration_key = QStringLiteral("settings/mouselook_turn_calibration");
 static constexpr double mouse_swipe_reference_sensitivity = 2.0;
 static constexpr int mouse_turn_test_countdown_ms = 3000;
@@ -623,6 +626,13 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		mouse_look_slow_threshold_steps = std::min(mouse_look_speed_max_steps - 1, ReadMouseLookSpeedSteps(ml, mouse_look_slow_threshold_key, mouse_look_default_slow_steps));
 		mouse_look_fast_threshold_steps = std::max(mouse_look_slow_threshold_steps + 1, ReadMouseLookSpeedSteps(ml, mouse_look_fast_threshold_key, mouse_look_default_fast_steps));
 		mouse_look_invert_y = ml.value("settings/mouselook_invert_y", false).toBool();
+		mouse_responsive_aim = ml.value(mouse_responsive_aim_key, false).toBool();
+		const double fine_ratio = ml.value(mouse_fine_aim_ratio_key, mouse_fine_aim_ratio).toDouble();
+		const double tracking_gain = ml.value(mouse_aim_tracking_gain_key, mouse_aim_tracking_gain).toDouble();
+		if(std::isfinite(fine_ratio) && fine_ratio > 0.0)
+			mouse_fine_aim_ratio = std::clamp(fine_ratio, 0.25, 1.0);
+		if(std::isfinite(tracking_gain) && tracking_gain > 0.0)
+			mouse_aim_tracking_gain = std::clamp(tracking_gain, 0.25, 2.0);
 		const auto turn_profile = ml.value(mouse_turn_calibration_key).toMap();
 		const auto turn_samples = turn_profile.value(QStringLiteral("samples")).toList();
 		if(ReadMouseTurnSamples(mouse_turn_calibration, turn_samples))
@@ -1076,9 +1086,8 @@ void StreamSession::ResetMouseLook(bool release_buttons)
 	if(mouse_swipe_recording && (!mouse_look_active || mouse_swipe_sample.first_ms >= 0))
 		StopMouseSwipeMeasurement(tr("Measurement interrupted. Open Mouse settings to start again."));
 	mouse_look_acc_x = mouse_look_acc_y = 0;
-	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
-	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
-	mouse_look_input_speed = 0.0;
+	ResetMouseLookMotion();
+	mouse_responsive_aim_active = false;
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	if(release_buttons)
@@ -1087,6 +1096,15 @@ void StreamSession::ResetMouseLook(bool release_buttons)
 		mouse_state.right_x = mouse_state.right_y = 0;
 	if(was_busy)
 		SendFeedbackState();
+}
+
+void StreamSession::ResetMouseLookMotion()
+{
+	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
+	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
+	mouse_look_input_speed = 0.0;
+	mouse_aim_x = {};
+	mouse_aim_y = {};
 }
 
 bool StreamSession::StartMouseSwipeMeasurement()
@@ -1367,6 +1385,26 @@ void StreamSession::SetMouseInvertY(bool value)
 	emit MouseLookSettingsChanged();
 }
 
+void StreamSession::SetMouseResponsiveAim(bool enabled)
+{
+	if(enabled == mouse_responsive_aim)
+		return;
+	mouse_responsive_aim = enabled;
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(mouse_responsive_aim_key, enabled);
+	emit MouseLookSettingsChanged();
+}
+
+void StreamSession::SetMouseFineAimRatio(double value)
+{
+	SetMouseLookParameter(mouse_fine_aim_ratio, value, 0.25, 1.0, mouse_fine_aim_ratio_key);
+}
+
+void StreamSession::SetMouseAimTrackingGain(double value)
+{
+	SetMouseLookParameter(mouse_aim_tracking_gain, value, 0.25, 2.0, mouse_aim_tracking_gain_key);
+}
+
 void StreamSession::SetMouseLookParameter(double &setting, double value, double minimum, double maximum, const QString &key)
 {
 	if(!std::isfinite(value))
@@ -1558,29 +1596,48 @@ void StreamSession::MouseLookTick()
 		return;
 	}
 
+	const bool aiming = mouse_responsive_aim && !drive_mode
+		&& (mouse_state.l2_state || keyboard_state.l2_state);
+	if(aiming != mouse_responsive_aim_active)
+	{
+		ResetMouseLookMotion();
+		mouse_responsive_aim_active = aiming;
+	}
+
 	// A short timer tick should not make a single mouse count select the fast setting.
 	const double sample_speed = std::hypot(dx, dy)
 		/ std::max(dt, static_cast<double>(MOUSE_LOOK_UPDATE_INTERVAL_MS));
-	// Use the recent input speed so a short burst at low speed has less effect on the blend.
-	const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);
-	mouse_look_input_speed += (sample_speed - mouse_look_input_speed) * transition;
-	const double speed_steps = mouse_look_input_speed * mouse_look_speed_steps_per_unit;
-	const double blend = std::clamp((speed_steps - mouse_look_slow_threshold_steps)
-		/ (mouse_look_fast_threshold_steps - mouse_look_slow_threshold_steps), 0.0, 1.0);
-	const double fast_weight = blend * blend * (3.0 - 2.0 * blend);
-	const double elapsed_ticks = dt / MOUSE_LOOK_UPDATE_INTERVAL_MS;
-	const double slow_fraction = 1.0 - std::pow(mouse_look_smoothing_slow, elapsed_ticks);
-	const double fast_fraction = 1.0 - std::pow(mouse_look_smoothing_fast, elapsed_ticks);
-	const double vx = FilterMouseLookAxis(dx, fast_weight, slow_fraction, fast_fraction,
-		mouse_look_slow_pending_x, mouse_look_fast_pending_x) / dt;
-	const double vy = FilterMouseLookAxis(dy, fast_weight, slow_fraction, fast_fraction,
-		mouse_look_slow_pending_y, mouse_look_fast_pending_y) / dt;
+	double vx, vy;
+	if(aiming)
+	{
+		const bool spread = sample_speed <= 0.40 && dt < 2 * MOUSE_LOOK_UPDATE_INTERVAL_MS;
+		vx = mouse_aim_x.Advance(dx, spread) / dt;
+		vy = mouse_aim_y.Advance(dy, spread) / dt;
+	}
+	else
+	{
+		// Use the recent input speed so a short burst at low speed has less effect on the blend.
+		const double transition = -std::expm1(-dt / mouse_look_smoothing_transition_ms);
+		mouse_look_input_speed += (sample_speed - mouse_look_input_speed) * transition;
+		const double speed_steps = mouse_look_input_speed * mouse_look_speed_steps_per_unit;
+		const double blend = std::clamp((speed_steps - mouse_look_slow_threshold_steps)
+			/ (mouse_look_fast_threshold_steps - mouse_look_slow_threshold_steps), 0.0, 1.0);
+		const double fast_weight = blend * blend * (3.0 - 2.0 * blend);
+		const double elapsed_ticks = dt / MOUSE_LOOK_UPDATE_INTERVAL_MS;
+		const double slow_fraction = 1.0 - std::pow(mouse_look_smoothing_slow, elapsed_ticks);
+		const double fast_fraction = 1.0 - std::pow(mouse_look_smoothing_fast, elapsed_ticks);
+		vx = FilterMouseLookAxis(dx, fast_weight, slow_fraction, fast_fraction,
+			mouse_look_slow_pending_x, mouse_look_fast_pending_x) / dt;
+		vy = FilterMouseLookAxis(dy, fast_weight, slow_fraction, fast_fraction,
+			mouse_look_slow_pending_y, mouse_look_fast_pending_y) / dt;
+	}
 
 	int16_t out_x = 0, out_y = 0;
 	const double speed = std::hypot(vx, vy);
 	if(speed > 0.0)
 	{
-		const double magnitude = std::min(1.0, speed * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED);
+		const double aim_gain = aiming ? MouseAimResponse::Gain(speed, mouse_fine_aim_ratio, mouse_aim_tracking_gain) : 1.0;
+		const double magnitude = std::min(1.0, speed * mouse_look_sensitivity * aim_gain / MOUSE_LOOK_FULL_SPEED);
 		const double response = std::pow(magnitude, mouse_look_curve);
 		const double compensated = mouse_look_deadzone + (1.0 - mouse_look_deadzone) * response;
 
@@ -1591,12 +1648,12 @@ void StreamSession::MouseLookTick()
 		const double y = vy / speed * out * (mouse_look_invert_y ? -1.0 : 1.0);
 		if(mouse_turn_calibration_enabled)
 		{
-			// The measured curve covers horizontal turning only. Preserve vertical settings.
+			// Only the horizontal axis uses the measured curve.
 			double target_rate = std::abs(vx) * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
 			if(mouse_swipe_correction_enabled)
 				target_rate = MouseTurnCalibration::CorrectSwipeRate(target_rate,
 					mouse_swipe_reference_sensitivity / MOUSE_LOOK_FULL_SPEED);
-			const double stick_x = mouse_turn_calibration.StickForRate(target_rate);
+			const double stick_x = mouse_turn_calibration.StickForRate(target_rate * aim_gain);
 			const double limit_x = std::sqrt(std::max(0.0, 1.0 - y * y));
 			x = std::copysign(std::min(stick_x, limit_x), vx);
 		}

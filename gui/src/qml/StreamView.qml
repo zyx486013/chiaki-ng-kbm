@@ -1180,6 +1180,42 @@ Item {
                 }
 
                 CheckBox {
+                    id: responsiveAim
+                    text: qsTr("Responsive aim (L2)")
+                    checked: !!Chiaki.session && Chiaki.session.mouseResponsiveAim
+                    onToggled: {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseResponsiveAim = checked;
+                    }
+                }
+
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    visible: responsiveAim.checked
+                    label: qsTr("Aim tracking gain")
+                    from: 0.25
+                    to: 2.00
+                    value: Chiaki.session ? Chiaki.session.mouseAimTrackingGain : 1.00
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseAimTrackingGain = value;
+                    }
+                }
+
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    visible: responsiveAim.checked
+                    label: qsTr("Fine aim ratio")
+                    from: 0.25
+                    to: 1.00
+                    value: Chiaki.session ? Chiaki.session.mouseFineAimRatio : 0.80
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseFineAimRatio = value;
+                    }
+                }
+
+                CheckBox {
                     id: showTurnCalibration
                     text: qsTr("Turn calibration")
                 }
