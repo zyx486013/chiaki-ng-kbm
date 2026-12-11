@@ -281,6 +281,7 @@ class StreamSession : public QObject
 		bool mouse_responsive_aim_active = false;
 		double mouse_fine_aim_ratio = 0.80;
 		double mouse_aim_tracking_gain = 1.00;
+		double mouse_aim_raw_speed = 0.0;
 		MouseAimResponse mouse_aim_x, mouse_aim_y;
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;

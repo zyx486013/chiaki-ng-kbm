@@ -1103,6 +1103,7 @@ void StreamSession::ResetMouseLookMotion()
 	mouse_look_slow_pending_x = mouse_look_slow_pending_y = 0.0;
 	mouse_look_fast_pending_x = mouse_look_fast_pending_y = 0.0;
 	mouse_look_input_speed = 0.0;
+	mouse_aim_raw_speed = 0.0;
 	mouse_aim_x = {};
 	mouse_aim_y = {};
 }
@@ -1610,9 +1611,11 @@ void StreamSession::MouseLookTick()
 	double vx, vy;
 	if(aiming)
 	{
-		const bool spread = sample_speed <= 0.40 && dt < 2 * MOUSE_LOOK_UPDATE_INTERVAL_MS;
-		vx = mouse_aim_x.Advance(dx, spread) / dt;
-		vy = mouse_aim_y.Advance(dy, spread) / dt;
+		// Estimate gain from raw counts and elapsed sample time, independently of delivery.
+		const double weight = -std::expm1(-dt / 8.0);
+		mouse_aim_raw_speed += (sample_speed - mouse_aim_raw_speed) * weight;
+		vx = mouse_aim_x.Advance(dx, mouse_aim_raw_speed, dt) / dt;
+		vy = mouse_aim_y.Advance(dy, mouse_aim_raw_speed, dt) / dt;
 	}
 	else
 	{
@@ -1636,7 +1639,7 @@ void StreamSession::MouseLookTick()
 	const double speed = std::hypot(vx, vy);
 	if(speed > 0.0)
 	{
-		const double aim_gain = aiming ? MouseAimResponse::Gain(speed, mouse_fine_aim_ratio, mouse_aim_tracking_gain) : 1.0;
+		const double aim_gain = aiming ? MouseAimResponse::Gain(mouse_aim_raw_speed, mouse_fine_aim_ratio, mouse_aim_tracking_gain) : 1.0;
 		const double magnitude = std::min(1.0, speed * mouse_look_sensitivity * aim_gain / MOUSE_LOOK_FULL_SPEED);
 		const double response = std::pow(magnitude, mouse_look_curve);
 		const double compensated = mouse_look_deadzone + (1.0 - mouse_look_deadzone) * response;

@@ -8,23 +8,30 @@
 class MouseAimResponse
 {
 	public:
-		double Advance(double counts, bool spread)
+		double Advance(double counts, double speed, double dt)
 		{
-			// A new direction should respond immediately, even during a micro-movement.
-			if(counts * next_ < 0.0)
-				*this = {};
-
-			const double due = next_;
-			next_ = last_;
-			last_ = 0.0;
-			if(!spread)
-				return due + counts;
-
-			// Deliver half now and the rest over the next two updates.
-			const double second = counts / 3.0;
-			next_ += second;
-			last_ = counts * 0.5 - second;
-			return due + counts * 0.5;
+			if(counts == 0.0)
+			{
+				idle_ms_ += dt;
+				const double due = pending_;
+				pending_ = 0.0;
+				return due;
+			}
+			const bool onset = direction_ == 0 || idle_ms_ >= 12.0;
+			const bool reversed = (counts > 0 ? 1 : -1) != direction_;
+			direction_ = counts > 0 ? 1 : -1;
+			idle_ms_ = 0.0;
+			if(onset || reversed)
+			{
+				pending_ = 0.0;
+				return counts;
+			}
+			const double t = std::clamp((speed - 0.25) / 0.50, 0.0, 1.0);
+			const double deferred = counts * 0.45 * (1.0 - t * t * (3.0 - 2.0 * t))
+				* std::clamp((12.0 - dt) / 8.0, 0.0, 1.0);
+			const double output = counts + pending_ - deferred;
+			pending_ = deferred;
+			return output;
 		}
 
 		static double Gain(double speed, double fine_ratio, double tracking_gain)
@@ -38,8 +45,9 @@ class MouseAimResponse
 		}
 
 	private:
-		double next_ = 0.0;
-		double last_ = 0.0;
+		double pending_ = 0.0;
+		double idle_ms_ = 0.0;
+		int direction_ = 0;
 };
 
 #endif
