@@ -9,7 +9,7 @@ class MouseAimResponse
 {
 	public:
 		// Reserve only a fraction of an actual count. Never extrapolate beyond
-		// the last measured interval or keep a tail for more than 12 ms.
+		// a 12 ms tail. Keep two ticks for one early count after a gap.
 		double Advance(double counts, double speed, double dt)
 		{
 			age_ = std::min(100.0, age_ + dt);
@@ -20,8 +20,9 @@ class MouseAimResponse
 				if(restart)
 					pending_ = 0.0;
 				const double span = !restart && speed <= 0.30 && (counts == 1 || counts == -1)
-					? std::clamp(age_, dt, dt + 12.0) : dt;
+					? std::clamp(std::max(age_, previous_gap_ > 5.0 ? 8.0 : dt), dt, dt + 12.0) : dt;
 				direction_ = sign;
+				previous_gap_ = restart ? 0 : age_;
 				age_ = 0.0;
 				const double first = counts * (dt / span);
 				const double output = pending_ + first;
@@ -51,6 +52,7 @@ class MouseAimResponse
 	private:
 		double pending_ = 0.0;
 		double remaining_ = 0.0;
+		double previous_gap_ = 0.0;
 		double age_ = 0.0;
 		int direction_ = 0;
 };
