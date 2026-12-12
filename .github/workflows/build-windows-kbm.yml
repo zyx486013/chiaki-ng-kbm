@@ -1,10 +1,9 @@
 name: Build chiaki-ng KBM for Windows
 
-# Build and publish this Windows release from the merged kbm commit.
 # Everything in the release is built here, from this repository's source.
 on:
   push:
-    branches: [ 'release/kbm-v0.2.7-aim-test.2' ]
+    branches: [ 'aim-test-3' ]
     tags: [ 'kbm-v*' ]
     # Text and picture changes don't need a 25-minute build
     paths-ignore: [ '**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', '.github/CODEOWNERS', '.github/funding.yml' ]
@@ -13,14 +12,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Windows x64 (msys2)
     runs-on: windows-latest
-    env:
-      KBM_RELEASE_COMMIT: ec8531268b5526e0497c5639f249c6143b4e791f
     defaults:
       run:
         shell: msys2 {0}
@@ -32,7 +29,6 @@ jobs:
           git config --global core.eol lf
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.KBM_RELEASE_COMMIT }}
           submodules: recursive
       - uses: msys2/setup-msys2@v2
         with:
@@ -74,12 +70,15 @@ jobs:
             vulkan:p
             vulkan-headers:p
 
+      - name: Check sparse mouse input and scope switching
+        run: g++ -std=c++17 -Igui/include test/mouseaim_test.cpp -o aim-test.exe && ./aim-test.exe
+
       - name: Build
         run: scripts/build-windows-kbm.sh "$(pwd)/dist/chiaki-ng-kbm"
 
       - name: Package
         run: |
-          VERSION="${GITHUB_REF_NAME#release/}"
+          VERSION="kbm-v0.2.7-aim-test.3"
           cd dist
           zip -r "chiaki-ng-kbm-${VERSION}-win_x64.zip" chiaki-ng-kbm
           echo "PACKAGE=dist/chiaki-ng-kbm-${VERSION}-win_x64.zip" >> $GITHUB_ENV
@@ -89,18 +88,3 @@ jobs:
           name: chiaki-ng-kbm-win_x64
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
-
-      - name: Publish release
-        if: github.ref == 'refs/heads/release/kbm-v0.2.7-aim-test.2'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "kbm-v0.2.7-aim-test.2"
-          $notes = @'
-          - Deliver the first and reversed counts immediately. Blend sparse input continuously and estimate tracking gain from raw input over time.
-          - In **Mouse settings**, enable **Responsive aim (L2)** and hold your usual aim button. The existing turn calibration can be reused.
-          
-          Extract the Windows x64 ZIP and run **KBM Launcher.exe**.
-          '@
-          gh release create $tag "$env:PACKAGE" --target "$env:KBM_RELEASE_COMMIT" --title "chiaki-ng KBM 0.2.7 · Responsive Aim Test 2" --notes $notes --prerelease

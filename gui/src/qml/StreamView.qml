@@ -78,6 +78,74 @@ Item {
         );
     }
 
+    Window {
+        id: aimGraph
+        transientParent: view.hostWindow
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+        visible: traceCheck.checked && !!Chiaki.session && view.visible && !!view.hostWindow
+                 && view.hostWindow.visible && !mouseSettingsWindow.visible
+        x: (view.hostWindow ? view.hostWindow.x : 0) + 18
+        y: (view.hostWindow ? view.hostWindow.y : 0) + 48
+        width: 346
+        height: 146
+        color: "#de101826"
+        Label {
+            id: traceTitle
+            x: 12
+            y: 6
+            color: "white"
+            font.pixelSize: 13
+        }
+        Canvas {
+            id: traceCanvas
+            x: 12
+            y: 28
+            width: 320
+            height: 114
+            property var samples: []
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
+                const data = samples;
+                if (data.length < 5)
+                    return;
+                for (let axis = 0; axis < 2; ++axis) {
+                    const mid = 28 + axis * 56;
+                    ctx.fillStyle = "#536479";
+                    ctx.fillRect(0, mid, width, 1);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fillText(axis ? "Y" : "X", 1, mid - 12);
+                    for (let line = 0; line < 2; ++line) {
+                        ctx.beginPath();
+                        ctx.strokeStyle = line ? "#ffbc60" : "#50dbef";
+                        for (let j = 0; j < 160; ++j) {
+                            const v = data[1 + 4*j + axis + 2*line] / (line ? 32767 : 4);
+                            const py = mid - 25 * Math.max(-1, Math.min(1, v));
+                            if (j === 0)
+                                ctx.moveTo(0, py);
+                            else
+                                ctx.lineTo(j*2, py);
+                        }
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+        Timer {
+            interval: 50
+            repeat: true
+            running: aimGraph.visible
+            onTriggered: {
+                if (!Chiaki.session)
+                    return;
+                const data = Chiaki.session.ReadAimTrace();
+                traceTitle.text = ["Base", "L2", "R3 scope"][data[0]] + "   |   Blue ±4 counts   •   Orange ±100%";
+                traceCanvas.samples = data;
+                traceCanvas.requestPaint();
+            }
+        }
+    }
+
     function openMouseSettings() {
         if (!Chiaki.session)
             return;
@@ -99,6 +167,10 @@ Item {
         Label {
             id: settingLabel
             Layout.preferredWidth: 160
+            elide: Text.ElideRight
+            ToolTip.visible: labelHover.hovered && truncated
+            ToolTip.text: text
+            HoverHandler { id: labelHover }
         }
         C.Slider {
             id: slider
@@ -1212,6 +1284,42 @@ Item {
                     onEdited: value => {
                         if (Chiaki.session)
                             Chiaki.session.mouseFineAimRatio = value;
+                    }
+                }
+
+                MouseLookSlider {
+                    Layout.fillWidth: true
+                    visible: responsiveAim.checked
+                    label: qsTr("R3 scope gain")
+                    from: 0.10
+                    to: 2.00
+                    value: Chiaki.session ? Chiaki.session.mouseScopeGain : 0.65
+                    onEdited: value => {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseScopeGain = value;
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: responsiveAim.checked
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Hold L2 and tap R3 to toggle scope gain. Release L2 to reset.")
+                }
+                CheckBox {
+                    visible: responsiveAim.checked
+                    text: qsTr("Reuse turn calibration in scope")
+                    checked: !!Chiaki.session && Chiaki.session.mouseScopeCalibration
+                    onToggled: {
+                        if (Chiaki.session)
+                            Chiaki.session.mouseScopeCalibration = checked;
+                    }
+                }
+                CheckBox {
+                    id: traceCheck
+                    text: qsTr("Live mouse / stick graph")
+                    onToggled: {
+                        if (Chiaki.session)
+                            Chiaki.session.EnableAimTrace(checked);
                     }
                 }
 

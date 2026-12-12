@@ -172,7 +172,9 @@ class StreamSession : public QObject
 	Q_PROPERTY(double mouseFastSpeedThreshold READ GetMouseFastSpeedThreshold WRITE SetMouseFastSpeedThreshold NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseInvertY READ GetMouseInvertY WRITE SetMouseInvertY NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(bool mouseResponsiveAim READ GetMouseResponsiveAim WRITE SetMouseResponsiveAim NOTIFY MouseLookSettingsChanged)
-	Q_PROPERTY(double mouseFineAimRatio READ GetMouseFineAimRatio WRITE SetMouseFineAimRatio NOTIFY MouseLookSettingsChanged)
+	Q_PROPERTY(double mouseScopeGain READ GetMouseScopeGain WRITE SetMouseScopeGain NOTIFY MouseLookSettingsChanged)
+		Q_PROPERTY(bool mouseScopeCalibration READ GetMouseScopeCalibration WRITE SetMouseScopeCalibration NOTIFY MouseLookSettingsChanged)
+		Q_PROPERTY(double mouseFineAimRatio READ GetMouseFineAimRatio WRITE SetMouseFineAimRatio NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(double mouseAimTrackingGain READ GetMouseAimTrackingGain WRITE SetMouseAimTrackingGain NOTIFY MouseLookSettingsChanged)
 	Q_PROPERTY(QString mouseSwipeReport READ GetMouseSwipeReport NOTIFY MouseSwipeReportChanged)
 	Q_PROPERTY(QVariantList mouseTurnSamples READ GetMouseTurnSamples NOTIFY MouseTurnCalibrationChanged)
@@ -281,7 +283,15 @@ class StreamSession : public QObject
 		bool mouse_responsive_aim_active = false;
 		double mouse_fine_aim_ratio = 0.80;
 		double mouse_aim_tracking_gain = 1.00;
-		double mouse_aim_raw_speed = 0.0;
+		MouseScopeToggle scope_toggle;
+		bool scope_applied = false;
+		bool scope_calibration = false;
+		double scope_gain = 0.65;
+		bool trace_enabled = false;
+		struct AimSample { int dx, dy, x, y; };
+		AimSample trace[160] = {};
+		int trace_next = 0;
+		void UpdateMouseScope();
 		MouseAimResponse mouse_aim_x, mouse_aim_y;
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;
@@ -487,6 +497,12 @@ class StreamSession : public QObject
 		double GetMouseFastSpeedThreshold() const;
 		bool GetMouseInvertY() const { return mouse_look_invert_y; }
 		bool GetMouseResponsiveAim() const { return mouse_responsive_aim; }
+		double GetMouseScopeGain() const { return scope_gain; }
+		bool GetMouseScopeCalibration() const { return scope_calibration; }
+		void SetMouseScopeGain(double value);
+		void SetMouseScopeCalibration(bool enabled);
+		Q_INVOKABLE void EnableAimTrace(bool enabled) { trace_enabled = enabled; }
+		Q_INVOKABLE QVariantList ReadAimTrace() const;
 		double GetMouseFineAimRatio() const { return mouse_fine_aim_ratio; }
 		double GetMouseAimTrackingGain() const { return mouse_aim_tracking_gain; }
 		QString GetMouseSwipeReport() const { return mouse_swipe_report; }

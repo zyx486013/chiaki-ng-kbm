@@ -8,29 +8,33 @@
 class MouseAimResponse
 {
 	public:
+		// Reserve only a fraction of an actual count. Never extrapolate beyond
+		// the last measured interval or keep a tail for more than 12 ms.
 		double Advance(double counts, double speed, double dt)
 		{
-			if(counts == 0.0)
+			age_ = std::min(100.0, age_ + dt);
+			if(counts != 0.0)
 			{
-				idle_ms_ += dt;
-				const double due = pending_;
-				pending_ = 0.0;
-				return due;
+				const int sign = counts > 0 ? 1 : -1;
+				const bool restart = direction_ != sign || age_ > 20.0;
+				if(restart)
+					pending_ = 0.0;
+				const double span = !restart && speed <= 0.30 && (counts == 1 || counts == -1)
+					? std::clamp(age_, dt, dt + 12.0) : dt;
+				direction_ = sign;
+				age_ = 0.0;
+				const double first = counts * (dt / span);
+				const double output = pending_ + first;
+				pending_ = counts - first;
+				remaining_ = span - dt;
+				return output;
 			}
-			const bool onset = direction_ == 0 || idle_ms_ >= 12.0;
-			const bool reversed = (counts > 0 ? 1 : -1) != direction_;
-			direction_ = counts > 0 ? 1 : -1;
-			idle_ms_ = 0.0;
-			if(onset || reversed)
-			{
-				pending_ = 0.0;
-				return counts;
-			}
-			const double t = std::clamp((speed - 0.25) / 0.50, 0.0, 1.0);
-			const double deferred = counts * 0.45 * (1.0 - t * t * (3.0 - 2.0 * t))
-				* std::clamp((12.0 - dt) / 8.0, 0.0, 1.0);
-			const double output = counts + pending_ - deferred;
-			pending_ = deferred;
+			if(remaining_ <= 0.0)
+				return 0.0;
+			const double step = std::min(dt, remaining_);
+			const double output = pending_ * (step / remaining_);
+			pending_ -= output;
+			remaining_ -= step;
 			return output;
 		}
 
@@ -46,8 +50,25 @@ class MouseAimResponse
 
 	private:
 		double pending_ = 0.0;
-		double idle_ms_ = 0.0;
+		double remaining_ = 0.0;
+		double age_ = 0.0;
 		int direction_ = 0;
+};
+
+class MouseScopeToggle
+{
+	public:
+		void Update(bool aiming, bool r3)
+		{
+			if(!aiming)
+				active = false;
+			else if(r3 && !held)
+				active = !active;
+			held = r3;
+		}
+		bool active = false;
+	private:
+		bool held = false;
 };
 
 #endif
