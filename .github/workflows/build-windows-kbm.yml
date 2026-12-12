@@ -78,7 +78,7 @@ jobs:
 
       - name: Package
         run: |
-          VERSION="kbm-v0.2.7-aim-test.3"
+          VERSION="kbm-v0.2.7-aim-test.3.1"
           cd dist
           zip -r "chiaki-ng-kbm-${VERSION}-win_x64.zip" chiaki-ng-kbm
           echo "PACKAGE=dist/chiaki-ng-kbm-${VERSION}-win_x64.zip" >> $GITHUB_ENV

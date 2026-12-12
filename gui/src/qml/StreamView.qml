@@ -80,17 +80,21 @@ Item {
 
     Window {
         id: aimGraph
-        transientParent: view.hostWindow
-        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-        visible: traceCheck.checked && !!Chiaki.session && view.visible && !!view.hostWindow
-                 && view.hostWindow.visible && !mouseSettingsWindow.visible
-        x: (view.hostWindow ? view.hostWindow.x : 0) + 18
-        y: (view.hostWindow ? view.hostWindow.y : 0) + 48
+        // The Quick scene is rendered offscreen. Only the native stream window is shown.
+        transientParent: Chiaki.window
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowTransparentForInput
+               | Qt.WindowDoesNotAcceptFocus | Qt.WindowStaysOnTopHint
+        visible: traceCheck.checked && !!Chiaki.session && view.visible && !!transientParent
+                 && transientParent.visible && transientParent.visibility !== Window.Minimized
+                 && Qt.application.state === Qt.ApplicationActive
+        x: (transientParent ? transientParent.x : 0) + 18
+        y: (transientParent ? transientParent.y : 0) + 48
         width: 346
         height: 146
         color: "#de101826"
         Label {
             id: traceTitle
+            text: qsTr("Mouse / stick • waiting for input")
             x: 12
             y: 6
             color: "white"
@@ -135,6 +139,7 @@ Item {
             interval: 50
             repeat: true
             running: aimGraph.visible
+            triggeredOnStart: true
             onTriggered: {
                 if (!Chiaki.session)
                     return;
